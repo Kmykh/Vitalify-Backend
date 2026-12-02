@@ -156,6 +156,8 @@ Las reglas se aplican en este orden:
 | `pendiente-actualizacion` | La última medición es más antigua: se mantiene el valor, pero ya no está al día (HU11 E2) |
 | `sin-datos` | Nunca llegó un valor válido de esa variable |
 
+Cada variable trae además su `fuente`: `sensor` o `manual`. El wearable no mide la presión, y la FR o la temperatura pueden faltarle (sin quietud, sin la sonda). Sin un valor vigente del sensor, `fr`, `temperatura`, `pas` y `pad` salen de la **última toma manual** que los trae (`medidoEn` = la hora de la toma). Están `vigente` mientras la toma cuente para el NEWS2 (`FrecuenciaTomaManual.Cuenta`, la misma regla del motor) y `pendiente-actualizacion` después, hasta el tope de 12 h. Así la app y el web muestran la presión tomada a mano. La FC y la SpO2 son siempre del sensor.
+
 La señal del sensor (`senal`, también en `GET /pacientes/monitoreados`) puede ser:
 
 | Señal | Condición |

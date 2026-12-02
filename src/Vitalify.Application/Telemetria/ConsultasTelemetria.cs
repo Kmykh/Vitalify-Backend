@@ -4,6 +4,7 @@ using Vitalify.Application.Vinculacion;
 using Vitalify.Application.Comun;
 using Vitalify.Application.Pacientes;
 using Vitalify.Application.Puertos;
+using Vitalify.Domain.Clinica;
 using Vitalify.Domain.Telemetria;
 
 namespace Vitalify.Application.Telemetria;
@@ -27,7 +28,12 @@ public static class TextosEstado
 }
 
 /// <summary>Último valor válido de una variable, cuándo se midió y si sigue vigente.</summary>
-public sealed record VariableSignoDto(decimal? Valor, DateTime? MedidoEn, string Estado);
+/// <param name="Fuente"><c>sensor</c> (el wearable) o <c>manual</c> (la última toma de la enfermera); null sin valor.</param>
+public sealed record VariableSignoDto(decimal? Valor, DateTime? MedidoEn, string Estado, string? Fuente = null)
+{
+    public const string FuenteSensor = "sensor";
+    public const string FuenteManual = "manual";
+}
 
 public sealed record SignosActualesDto(
     Guid PacienteId,
@@ -49,12 +55,22 @@ public sealed record SignosActualesDto(
 /// HU11: estado actual de los signos del paciente. El estado de cada variable se calcula al leer con
 /// <see cref="IReloj"/>: si pasó la vigencia, se mantiene el último valor válido marcado como pendiente.
 /// </summary>
+/// <remarks>
+/// El wearable no mide la presión, y la FR o la temperatura pueden faltarle (sin quietud, sin sonda). Sin un valor
+/// vigente del sensor, la FR, la temperatura, la PAS y la PAD salen de la última toma manual que las trae, con
+/// <c>fuente</c> = <c>manual</c>: vigentes mientras la toma cuente para el NEWS2 (<see cref="FrecuenciaTomaManual.Cuenta"/>,
+/// la misma regla del motor), y pendientes de actualizar después, hasta 12 h. Antes, la presión tomada a mano no se
+/// veía en la app.
+/// </remarks>
 public sealed class ObtenerSignosActuales(
     IRepositorioPacientes pacientes,
     IRepositorioHospitalizaciones hospitalizaciones,
     IRepositorioEstadoSignos estados,
+    IRepositorioObservaciones observaciones,
+    IRepositorioEvaluaciones evaluaciones,
     IPresenciaDispositivos presencia,
     OpcionesTelemetria opciones,
+    OpcionesClinicas opcionesClinicas,
     IReloj reloj)
 {
     public async Task<Resultado<SignosActualesDto>> EjecutarAsync(Guid pacienteId, CancellationToken ct = default)
@@ -72,20 +88,43 @@ public sealed class ObtenerSignosActuales(
 
         var ahora = reloj.AhoraUtc;
         var e = await estados.ObtenerAsync(activa.HospitalizacionId, ct);
+        var tomas = await observaciones.ListarDesdeAsync(activa.HospitalizacionId, ahora - FrecuenciaTomaManual.TopeVigencia, ct);
+        var ultimaEvaluacion = tomas.Count == 0 ? null : await evaluaciones.ObtenerUltimaAsync(activa.HospitalizacionId, ct);
+        var vigente = TextosEstado.De(EstadoVariable.Vigente);
 
         VariableSignoDto Variable(decimal? valor, DateTime? medidoEn) =>
-            new(valor, medidoEn, TextosEstado.De(Vigencia.EstadoDe(medidoEn, ahora, opciones.Vigencia)));
+            new(valor, medidoEn, TextosEstado.De(Vigencia.EstadoDe(medidoEn, ahora, opciones.Vigencia)),
+                valor is null ? null : VariableSignoDto.FuenteSensor);
+
+        // Sin un valor vigente del sensor, la última toma manual que lo trae (la lista viene de la más reciente a la más vieja)
+        VariableSignoDto ConTomaManual(VariableSignoDto sensor, Func<ObservacionEnfermeria, decimal?> valorDe)
+        {
+            if (sensor.Estado == vigente || tomas.FirstOrDefault(t => valorDe(t) is not null) is not { } toma)
+            {
+                return sensor;
+            }
+
+            var cuenta = FrecuenciaTomaManual.Cuenta(toma, ahora, ultimaEvaluacion, opcionesClinicas.ToleranciaToma);
+            if (!cuenta && sensor.MedidoEn is { } delSensor && delSensor >= toma.ObservadaEn)
+            {
+                return sensor;  // las dos están viejas: se muestra la más reciente
+            }
+
+            return new VariableSignoDto(
+                valorDe(toma), toma.ObservadaEn, cuenta ? vigente : TextosEstado.De(EstadoVariable.PendienteActualizacion),
+                VariableSignoDto.FuenteManual);
+        }
 
         return new SignosActualesDto(
             pacienteId,
             activa.HospitalizacionId,
             activa.CodigoDispositivo,
             Variable(e?.FcValor, e?.FcMedidoEn),
-            Variable(e?.FrValor, e?.FrMedidoEn),
+            ConTomaManual(Variable(e?.FrValor, e?.FrMedidoEn), t => t.Fr),
             Variable(e?.Spo2Valor, e?.Spo2MedidoEn),
-            Variable(e?.TempValor, e?.TempMedidoEn),
-            Variable(e?.PasValor, e?.PasMedidoEn),
-            Variable(e?.PadValor, e?.PadMedidoEn),
+            ConTomaManual(Variable(e?.TempValor, e?.TempMedidoEn), t => t.Temperatura),
+            ConTomaManual(Variable(e?.PasValor, e?.PasMedidoEn), t => t.Pas),
+            ConTomaManual(Variable(e?.PadValor, e?.PadMedidoEn), t => t.Pad),
             e?.UltimaCaidaEn,
             e?.Bateria,
             e?.UltimaLecturaEn,
