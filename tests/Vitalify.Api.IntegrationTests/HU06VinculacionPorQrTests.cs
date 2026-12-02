@@ -579,8 +579,9 @@ public partial class HU06VinculacionPorQrTests(FabricaVitalify fabrica) : Prueba
         fila = (await enfermera.GetFromJsonAsync<PacientesMonitoreadosDto>("/api/v1/pacientes/monitoreados"))!.Items.Single(i => i.PacienteId == paciente.Id);
         Assert.False(fila.TomaSensorPendiente);
 
-        // Repetirlo no cambia la hora de inicio.
+        // Repetirlo no cambia la hora de inicio (la primera respuesta trae la del reloj, en ticks; la segunda, la guardada,
+        // que PostgreSQL redondea a microsegundos).
         var otraVez = (await (await enfermera.PostAsync($"/api/v1/pacientes/{paciente.Id}/dispositivo/toma", null)).Content.ReadFromJsonAsync<TomaSensorDto>())!;
-        Assert.Equal(toma.TomaIniciadaEn, otraVez.TomaIniciadaEn);
+        Assert.Equal(toma.TomaIniciadaEn, otraVez.TomaIniciadaEn, TimeSpan.FromMilliseconds(1));
     }
 }
