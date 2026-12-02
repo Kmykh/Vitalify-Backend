@@ -113,4 +113,42 @@ public class HospitalizacionTests
         asignacion.Liberar(dispositivo, MotivoLiberacion.Manual, Ingreso.AddHours(1), Enfermera);
         Assert.Throws<ExcepcionDeDominio>(() => asignacion.Liberar(dispositivo, MotivoLiberacion.Manual, Ingreso.AddHours(2), Enfermera));
     }
+
+    [Fact]
+    public void La_vinculacion_manual_inicia_la_toma_y_la_vinculacion_por_qr_la_deja_pendiente()
+    {
+        var manual = AsignacionDispositivo.Vincular(Dispositivo.Registrar("ESP32-006", null), Abrir(), Ingreso, Enfermera);
+        var porQr = AsignacionDispositivo.Vincular(Dispositivo.Registrar("ESP32-007", null), Abrir(), Ingreso, Enfermera, iniciarToma: false);
+
+        Assert.Equal((true, Ingreso, Enfermera), (manual.TomaIniciada, manual.TomaIniciadaEn!.Value, manual.TomaIniciadaPor!.Value));
+        Assert.False(porQr.TomaIniciada);
+        Assert.Null(porQr.TomaIniciadaPor);
+    }
+
+    [Fact]
+    public void Iniciar_la_toma_es_idempotente_y_no_se_puede_tras_liberar()
+    {
+        var dispositivo = Dispositivo.Registrar("ESP32-008", null);
+        var asignacion = AsignacionDispositivo.Vincular(dispositivo, Abrir(), Ingreso, Enfermera, iniciarToma: false);
+        var otraEnfermera = Guid.NewGuid();
+
+        Assert.True(asignacion.IniciarToma(Ingreso.AddMinutes(2), Enfermera));
+        Assert.False(asignacion.IniciarToma(Ingreso.AddMinutes(9), otraEnfermera));
+        Assert.Equal((Ingreso.AddMinutes(2), Enfermera), (asignacion.TomaIniciadaEn!.Value, asignacion.TomaIniciadaPor!.Value));
+
+        var otro = Dispositivo.Registrar("ESP32-009", null);
+        var pendiente = AsignacionDispositivo.Vincular(otro, Abrir(), Ingreso, Enfermera, iniciarToma: false);
+        pendiente.Liberar(otro, MotivoLiberacion.Manual, Ingreso.AddHours(1), Enfermera);
+        Assert.Throws<ExcepcionDeDominio>(() => pendiente.IniciarToma(Ingreso.AddHours(2), Enfermera));
+    }
+
+    [Fact]
+    public void La_toma_nunca_empieza_antes_de_la_vinculacion()
+    {
+        var asignacion = AsignacionDispositivo.Vincular(Dispositivo.Registrar("ESP32-010", null), Abrir(), Ingreso, Enfermera, iniciarToma: false);
+
+        asignacion.IniciarToma(Ingreso.AddMinutes(-1), Enfermera);
+
+        Assert.Equal(Ingreso, asignacion.TomaIniciadaEn);
+    }
 }

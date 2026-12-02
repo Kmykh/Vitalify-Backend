@@ -162,11 +162,14 @@ public class FabricaVitalify : WebApplicationFactory<Program>, IAsyncLifetime
     }
 
     /// <summary>Lo que hace el receptor MQTT cuando el wearable publica <c>{"accion":"solicitar-qr"}</c> en <c>device/{codigo}/solicitudes</c>.</summary>
-    public async Task<string?> SimularSolicitudQrAsync(string codigoDispositivo)
+    /// <param name="porBoton">Como el firmware 2.6 cuando alguien pulsa BOOT (<c>"motivo":"boton"</c>).</param>
+    public async Task<string?> SimularSolicitudQrAsync(string codigoDispositivo, bool porBoton = false)
     {
         await using var scope = Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<AtenderSolicitudDispositivo>()
-            .EjecutarAsync(codigoDispositivo, """{"accion":"solicitar-qr"}"""u8.ToArray());
+            .EjecutarAsync(codigoDispositivo, porBoton
+                ? """{"accion":"solicitar-qr","motivo":"boton"}"""u8.ToArray()
+                : """{"accion":"solicitar-qr"}"""u8.ToArray());
     }
 
     /// <summary>Corre una vez lo que hace el vigilante de alertas.</summary>

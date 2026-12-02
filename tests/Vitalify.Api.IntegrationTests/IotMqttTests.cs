@@ -159,8 +159,20 @@ public class IotMqttTests(FabricaVitalifyMqtt fabrica) : PruebaApi(fabrica)
         });
         Assert.Equal(HttpStatusCode.Created, confirmacion.StatusCode);
         var vinculado = await EsperarAccionAsync(pantalla, "vinculado", 1);
-        Assert.Equal(("J.N.", cama.Codigo), (Leer(vinculado, "iniciales"), Leer(vinculado, "cama")));
+        Assert.Equal(("J.N.", cama.Codigo, false), (Leer(vinculado, "iniciales"), Leer(vinculado, "cama"), LeerBool(vinculado, "toma")));
         Assert.DoesNotContain("José", vinculado.Payload);
+
+        // 5. La enfermera confirma que el wearable está colocado: "vinculado" otra vez, ahora con la toma iniciada.
+        var pacienteId = (await confirmacion.Content.ReadFromJsonAsync<Application.Vinculacion.VinculacionConfirmadaDto>())!.Paciente.Id;
+        Assert.Equal(HttpStatusCode.OK, (await enfermera.PostAsync($"/api/v1/pacientes/{pacienteId}/dispositivo/toma", null)).StatusCode);
+        var tomando = await EsperarAccionAsync(pantalla, "vinculado", 2);
+        Assert.True(LeerBool(tomando, "toma"));
+    }
+
+    private static bool LeerBool(MensajeRecibido mensaje, string campo)
+    {
+        using var json = System.Text.Json.JsonDocument.Parse(mensaje.Payload);
+        return json.RootElement.GetProperty(campo).GetBoolean();
     }
 
     private static async Task<MensajeRecibido> EsperarAccionAsync(SuscripcionPrueba pantalla, string accion, int cuantos)
@@ -174,6 +186,8 @@ public class IotMqttTests(FabricaVitalifyMqtt fabrica) : PruebaApi(fabrica)
     private static string Leer(MensajeRecibido mensaje, string campo)
     {
         using var json = System.Text.Json.JsonDocument.Parse(mensaje.Payload);
-        return json.RootElement.TryGetProperty(campo, out var valor) ? valor.GetString() ?? string.Empty : string.Empty;
+        return json.RootElement.TryGetProperty(campo, out var valor) && valor.ValueKind == System.Text.Json.JsonValueKind.String
+            ? valor.GetString() ?? string.Empty
+            : string.Empty;
     }
 }

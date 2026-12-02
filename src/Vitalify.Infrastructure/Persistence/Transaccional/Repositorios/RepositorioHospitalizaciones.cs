@@ -75,7 +75,7 @@ internal sealed class RepositorioHospitalizaciones(TransaccionalDbContext db) : 
          where h.Estado == EstadoHospitalizacion.Activa
          join c in db.Camas on h.CamaId equals c.Id
          join p in db.Pacientes on h.PacienteId equals p.Id
-         select new DispositivoEnCama(c.Codigo, p.NombreCompleto))
+         select new DispositivoEnCama(c.Codigo, p.NombreCompleto, a.TomaIniciadaEn != null))
         .AsNoTracking()
         .FirstOrDefaultAsync(ct);
 
@@ -128,7 +128,7 @@ internal sealed class RepositorioHospitalizaciones(TransaccionalDbContext db) : 
          where a.LiberadoEn == null
          join h in db.Hospitalizaciones on a.HospitalizacionId equals h.Id
          where h.Estado == EstadoHospitalizacion.Activa
-         select new HospitalizacionPorDispositivoDto(h.Id, h.PacienteId, h.CamaId, d.Id, a.Id, a.AsignadoEn, h.EscalaSpo2))
+         select new HospitalizacionPorDispositivoDto(h.Id, h.PacienteId, h.CamaId, d.Id, a.Id, a.AsignadoEn, a.TomaIniciadaEn, h.EscalaSpo2))
         .AsNoTracking()
         .SingleOrDefaultAsync(ct);
 
@@ -172,6 +172,7 @@ internal sealed class RepositorioHospitalizaciones(TransaccionalDbContext db) : 
             DispositivoId = d == null ? null : d.Id,
             CodigoDispositivo = d == null ? null : d.Codigo,
             DispositivoAsignadoEn = a == null ? null : a.AsignadoEn,
+            TomaIniciadaEn = a == null ? null : a.TomaIniciadaEn,
         };
 
     private static string EscaparLike(string texto) =>
@@ -196,10 +197,11 @@ internal sealed class RepositorioHospitalizaciones(TransaccionalDbContext db) : 
         public Guid? DispositivoId { get; init; }
         public string? CodigoDispositivo { get; init; }
         public DateTime? DispositivoAsignadoEn { get; init; }
+        public DateTime? TomaIniciadaEn { get; init; }
 
         public HospitalizacionActivaLectura ALectura() => new(
             PacienteId, NombreCompleto, TipoDocumento, NumeroDocumento, FechaNacimiento, FechaNacimientoEstimada,
             HospitalizacionId, DiagnosticoIngreso, IngresoEn, CamaId, CodigoCama, Servicio, ServicioId,
-            DispositivoId, CodigoDispositivo, DispositivoAsignadoEn);
+            DispositivoId, CodigoDispositivo, DispositivoAsignadoEn, TomaIniciadaEn);
     }
 }

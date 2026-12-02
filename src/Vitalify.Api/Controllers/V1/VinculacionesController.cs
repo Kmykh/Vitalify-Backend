@@ -43,13 +43,36 @@ public class VinculacionesController(ILogger<VinculacionesController> logger) : 
         return resultado.EsExito ? Ok(resultado.Valor) : this.Problema(resultado.Error);
     }
 
+    /// <summary>Abandona una vinculación escaneada y sin confirmar: el wearable vuelve a mostrar un QR.</summary>
+    /// <remarks>
+    /// La app lo llama cuando la enfermera vuelve atrás, cierra la pantalla o elige otro sensor después de escanear.
+    /// El código escaneado se invalida y el wearable recibe un QR nuevo al instante, en lugar de quedarse en
+    /// "emparejando" hasta que vence el token. Solo cancela el escaneo de ese token: si otra enfermera volvió a escanear,
+    /// si ya venció o ya se confirmó, no hace nada (responde igual).
+    /// </remarks>
+    /// <response code="204">Listo (o no había nada que cancelar).</response>
+    /// <response code="400">Falta el token.</response>
+    [HttpPost("cancelar")]
+    [Authorize(Policy = Politicas.SoloEnfermera)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Cancelar(
+        CancelarEmparejamientoSolicitud solicitud, [FromServices] CancelarEmparejamiento cancelar, CancellationToken ct)
+    {
+        var resultado = await cancelar.EjecutarAsync(
+            new CancelarEmparejamientoComando(solicitud.TokenVinculacion, User.IdUsuario() ?? Guid.Empty, HttpContext.Ip()), ct);
+        return resultado.EsExito ? NoContent() : this.Problema(resultado.Error);
+    }
+
     /// <summary>Confirma la vinculación: ingreso, sensor, observación inicial y primer NEWS2/MEWS.</summary>
     /// <remarks>
     /// Con <c>paciente.pacienteId</c> se usa ese paciente (409 si ya está hospitalizado); sin él, se aplican las reglas
     /// de <c>POST /pacientes</c> (si el documento ya existe, se reutiliza). En la observación inicial son obligatorios
     /// el oxígeno, la conciencia y al menos una lectura de presión. Ingreso y vinculación se guardan en una sola
     /// transacción; si después falla el guardado de la observación, responde 201 igual con un aviso para registrarla de
-    /// nuevo. El wearable recibe "vinculado" con la cama y las iniciales.
+    /// nuevo. El wearable recibe "vinculado" con la cama y las iniciales, pero todavía no toma datos:
+    /// <c>dispositivo.tomaIniciadaEn</c> viene en null hasta que la enfermera confirma que está colocado
+    /// (<c>POST /pacientes/{id}/dispositivo/toma</c>).
     /// </remarks>
     /// <response code="201">Paciente hospitalizado y sensor vinculado. <c>Location</c> apunta a su ficha.</response>
     /// <response code="400">Datos inválidos (un error por campo; los del paciente van como <c>paciente.campo</c>).</response>

@@ -20,14 +20,16 @@ public sealed record HospitalizacionActivaLectura(
     Guid ServicioId,
     Guid? DispositivoId,
     string? CodigoDispositivo,
-    DateTime? DispositivoAsignadoEn);
+    DateTime? DispositivoAsignadoEn,
+    DateTime? TomaIniciadaEn);
 
 public sealed record CamaAsignadaDto(Guid Id, string Codigo, string Servicio, Guid ServicioId);
 
 /// <summary>Lo que necesitan las alertas y los eventos de una hospitalización: sin nombre ni documento del paciente.</summary>
 public sealed record ContextoHospitalizacion(Guid HospitalizacionId, Guid PacienteId, Guid ServicioId, string CodigoCama, bool Activa);
 
-public sealed record DispositivoVinculadoDto(Guid Id, string Codigo, DateTime AsignadoEn);
+/// <param name="TomaIniciadaEn">Desde cuándo se aceptan sus lecturas; null mientras la enfermera no inicia la toma (vinculación por QR).</param>
+public sealed record DispositivoVinculadoDto(Guid Id, string Codigo, DateTime AsignadoEn, DateTime? TomaIniciadaEn);
 
 public sealed record HospitalizacionActivaDto(Guid Id, string DiagnosticoIngreso, DateTime IngresoEn, CamaAsignadaDto Cama, DispositivoVinculadoDto? Dispositivo);
 
@@ -51,7 +53,7 @@ public sealed record FichaPacienteDto(
                 lectura.HospitalizacionId, lectura.DiagnosticoIngreso, lectura.IngresoEn,
                 new CamaAsignadaDto(lectura.CamaId, lectura.CodigoCama, lectura.Servicio, lectura.ServicioId),
                 lectura.DispositivoId is { } dispositivoId
-                    ? new DispositivoVinculadoDto(dispositivoId, lectura.CodigoDispositivo!, lectura.DispositivoAsignadoEn!.Value)
+                    ? new DispositivoVinculadoDto(dispositivoId, lectura.CodigoDispositivo!, lectura.DispositivoAsignadoEn!.Value, lectura.TomaIniciadaEn)
                     : null));
 }
 
@@ -70,11 +72,12 @@ public sealed record PacienteHospitalizadoDto(
 /// <param name="Senal"><c>con-datos</c>, <c>sin-datos</c> (nunca llegó una lectura) o <c>sin-senal</c> (nada en 2 × la vigencia).</param>
 /// <param name="ConexionSensor"><c>en-linea</c>, <c>fuera-de-linea</c> o <c>desconocida</c> (tópico MQTT de estado).</param>
 /// <param name="AlertasAbiertas">Cantidad de alertas pendientes o en atención y la prioridad más alta (null si no hay).</param>
+/// <param name="TomaSensorPendiente">Vinculado por QR y la enfermera todavía no inició la toma: el sensor aún no envía datos.</param>
 public sealed record PacienteMonitoreadoDto(
     Guid PacienteId, string NombreCompleto, int Edad, string Cama, string Servicio, string CodigoDispositivo,
     DateTime IngresoEn, int? UltimoNews2, int? UltimoMews, string NivelRiesgo, bool? EvaluacionCompleta,
     DateTime? UltimaLecturaEn, string Senal, string ConexionSensor, AlertasAbiertasDto AlertasAbiertas,
-    MotivoPuntajeDto? MotivoPrincipal = null);
+    MotivoPuntajeDto? MotivoPrincipal = null, bool TomaSensorPendiente = false);
 
 /// <summary>
 /// El parámetro que más sube el NEWS2 ("fr", 3, "26 rpm"), para la lista y las alertas. Null si ninguno suma puntos.
@@ -97,7 +100,8 @@ public sealed record VinculacionDto(
 public sealed record EgresoDto(Guid PacienteId, Guid HospitalizacionId, DateTime EgresoEn, string Motivo, string? DispositivoLiberado);
 
 /// <summary>Resultado de "¿qué hospitalización activa corresponde a este dispositivo?", para la ingesta (fase 3).</summary>
+/// <param name="TomaIniciadaEn">Desde cuándo se aceptan sus lecturas (null: la enfermera todavía no inició la toma).</param>
 /// <param name="EscalaSpo2">Escala de SpO2 con la que el motor clínico puntúa las lecturas de este dispositivo.</param>
 public sealed record HospitalizacionPorDispositivoDto(
     Guid HospitalizacionId, Guid PacienteId, Guid CamaId, Guid DispositivoId, Guid AsignacionId, DateTime AsignadoEn,
-    EscalaSpo2 EscalaSpo2 = EscalaSpo2.Escala1);
+    DateTime? TomaIniciadaEn, EscalaSpo2 EscalaSpo2 = EscalaSpo2.Escala1);

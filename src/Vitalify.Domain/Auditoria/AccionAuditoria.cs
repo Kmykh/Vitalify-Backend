@@ -44,4 +44,10 @@ public enum AccionAuditoria
 
     /// <summary>El administrador marcó una entrada del catálogo NNN como verificada (dato del catálogo, no de un paciente).</summary>
     VerificarCatalogoNnn = 32,
+
+    /// <summary>La enfermera confirmó que el wearable está colocado y empezó la toma del sensor.</summary>
+    TomaSensorIniciada = 33,
+
+    /// <summary>La enfermera salió de la vinculación por QR sin confirmarla: el wearable vuelve a mostrar un QR.</summary>
+    EmparejamientoCancelado = 34,
 }

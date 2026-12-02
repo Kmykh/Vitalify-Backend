@@ -68,11 +68,12 @@ public sealed class VigilarAlertas(
         var conSensor = await hospitalizaciones.ListarActivasConDispositivoAsync(ct);
         var estadosSignos = await estados.ObtenerVariosAsync(conSensor.Select(h => h.HospitalizacionId).ToList(), ct);
         var sinSenal = 0;
-        foreach (var h in conSensor)
+        // Con la toma sin iniciar no se espera ninguna lectura (el wearable se está colocando): no hay "sin señal".
+        foreach (var h in conSensor.Where(h => h.TomaIniciadaEn is not null))
         {
             var ultimaLectura = estadosSignos.GetValueOrDefault(h.HospitalizacionId)?.UltimaLecturaEn;
             var desconectado = presencia.Obtener(h.CodigoDispositivo!) is { EnLinea: false };
-            var referencia = ultimaLectura ?? h.DispositivoAsignadoEn!.Value;
+            var referencia = ultimaLectura ?? h.TomaIniciadaEn!.Value;
             if (!desconectado && ahora - referencia < opciones.SinSenal)
             {
                 continue;

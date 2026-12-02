@@ -58,6 +58,7 @@ public static class DependencyInjection
         services.AddScoped<ActualizarDatosPaciente>();
         services.AddScoped<VincularDispositivo>();
         services.AddScoped<LiberarDispositivo>();
+        services.AddScoped<IniciarTomaSensor>();
         services.AddScoped<RegistrarEgreso>();
         services.AddScoped<ListarPacientesHospitalizados>();
         services.AddScoped<ListarPacientesMonitoreados>();
@@ -93,6 +94,7 @@ public static class DependencyInjection
         services.AddScoped<AtenderSolicitudDispositivo>();
         services.AddScoped<RegenerarQrDispositivo>();
         services.AddScoped<EscanearQr>();
+        services.AddScoped<CancelarEmparejamiento>();
         services.AddScoped<ConfirmarVinculacion>();
         services.AddScoped<RenovarCodigosVinculacion>();
 

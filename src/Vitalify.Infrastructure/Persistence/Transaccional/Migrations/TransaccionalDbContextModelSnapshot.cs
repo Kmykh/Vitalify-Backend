@@ -298,6 +298,14 @@ namespace Vitalify.Infrastructure.Persistence.Transaccional.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("motivo_liberacion");
 
+                    b.Property<DateTime?>("TomaIniciadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("toma_iniciada_en");
+
+                    b.Property<Guid?>("TomaIniciadaPor")
+                        .HasColumnType("uuid")
+                        .HasColumnName("toma_iniciada_por");
+
                     b.HasKey("Id")
                         .HasName("pk_asignacion_dispositivo");
 
@@ -312,6 +320,9 @@ namespace Vitalify.Infrastructure.Persistence.Transaccional.Migrations
 
                     b.HasIndex("LiberadoPor")
                         .HasDatabaseName("ix_asignacion_dispositivo_liberado_por");
+
+                    b.HasIndex("TomaIniciadaPor")
+                        .HasDatabaseName("ix_asignacion_dispositivo_toma_iniciada_por");
 
                     b.HasIndex(new[] { "DispositivoId" }, "ux_asignacion_dispositivo_vigente")
                         .IsUnique()
@@ -1680,6 +1691,12 @@ namespace Vitalify.Infrastructure.Persistence.Transaccional.Migrations
                         .HasForeignKey("LiberadoPor")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_asignacion_dispositivo_usuario_liberado_por");
+
+                    b.HasOne("Vitalify.Domain.Usuarios.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("TomaIniciadaPor")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_asignacion_dispositivo_usuario_toma_iniciada_por");
                 });
 
             modelBuilder.Entity("Vitalify.Domain.Hospitalizaciones.Hospitalizacion", b =>

@@ -1,6 +1,9 @@
 using System.Text;
 using Vitalify.Application.Clinica;
 using Vitalify.Application.Comun;
+using Vitalify.Application.Pacientes;
+using Vitalify.Application.Telemetria;
+using Vitalify.Domain.Auditoria;
 using Vitalify.Application.Tests.Fakes;
 using Vitalify.Application.Vinculacion;
 using Vitalify.Domain.Clinica;
@@ -16,7 +19,8 @@ public class ContratoComandosTests
     {
         { new MostrarQr("VTF1:ESP32-001:K7P3QX9M", new DateTime(2026, 11, 2, 15, 10, 0, DateTimeKind.Utc)), """{"accion":"mostrar-qr","qr":"VTF1:ESP32-001:K7P3QX9M","expira":"2026-11-02T15:10:00Z"}""", true },
         { new Emparejando(new DateTime(2026, 11, 2, 15, 5, 0, DateTimeKind.Utc)), """{"accion":"emparejando","expira":"2026-11-02T15:05:00Z"}""", false },
-        { new Vinculado("MED-B-01", "R.M."), """{"accion":"vinculado","cama":"MED-B-01","iniciales":"R.M."}""", true },
+        { new Vinculado("MED-B-01", "R.M.", Toma: false), """{"accion":"vinculado","cama":"MED-B-01","iniciales":"R.M.","toma":false}""", true },
+        { new Vinculado("MED-B-01", "R.M.", Toma: true), """{"accion":"vinculado","cama":"MED-B-01","iniciales":"R.M.","toma":true}""", true },
         { new Desvinculado(), """{"accion":"desvinculado"}""", true },
         { new RepetirMedicion("presion", "Falta la diastólica"), """{"accion":"repetir-medicion","variable":"presion","motivo":"Falta la diastólica"}""", false },
     };
@@ -38,6 +42,15 @@ public class ContratoComandosTests
     [InlineData("[]", false)]
     public void Solo_se_atiende_la_solicitud_de_qr_del_contrato(string payload, bool esSolicitud) =>
         Assert.Equal(esSolicitud, ContratoComandos.EsSolicitudQr(Encoding.UTF8.GetBytes(payload)));
+
+    [Theory]
+    [InlineData("""{"accion":"solicitar-qr","motivo":"boton"}""", true)]
+    [InlineData("""{"accion":"solicitar-qr","motivo":"BOTON"}""", true)]
+    [InlineData("""{"accion":"solicitar-qr"}""", false)]
+    [InlineData("""{"accion":"solicitar-qr","motivo":"vencido"}""", false)]
+    [InlineData("""{"accion":"solicitar-qr","motivo":1}""", false)]
+    public void El_motivo_boton_distingue_a_una_persona_del_wearable_solo(string payload, bool porBoton) =>
+        Assert.Equal(porBoton, ContratoComandos.LeerSolicitudQr(Encoding.UTF8.GetBytes(payload))!.PorBoton);
 }
 
 public class VinculacionPorQrTests
@@ -105,8 +118,145 @@ public class VinculacionPorQrTests
         await _e.ConfirmarVinculacion().EjecutarAsync(Confirmacion(escaneo.Valor.TokenVinculacion, _e.AgregarCama().Id));
 
         Assert.Equal(SincronizarPantallaDispositivo.Vinculado, await _e.AtenderSolicitud().EjecutarAsync("ESP32-001", solicitud));
-        Assert.Equal(new Vinculado("MED-B-01", "R.M."), _e.Comandos.Publicados.Last().Comando);
+        Assert.Equal(new Vinculado("MED-B-01", "R.M.", Toma: false), _e.Comandos.Publicados.Last().Comando);
     }
+
+    [Fact]
+    public async Task El_boton_del_wearable_cancela_un_emparejamiento_colgado_y_publica_un_qr_nuevo()
+    {
+        await SensorEnLineaAsync();
+        var escaneo = await _e.EscanearQr().EjecutarAsync(new EscanearQrComando(UltimoQr("ESP32-001"), _e.EnfermeraId, null));
+        var solicitud = Encoding.UTF8.GetBytes("""{"accion":"solicitar-qr"}""");
+        var boton = Encoding.UTF8.GetBytes("""{"accion":"solicitar-qr","motivo":"boton"}""");
+
+        // El wearable solo (al reconectarse o al vencer algo) no rompe la vinculación que la enfermera está haciendo.
+        Assert.Equal(SincronizarPantallaDispositivo.Emparejando, await _e.AtenderSolicitud().EjecutarAsync("ESP32-001", solicitud));
+
+        // Quien tiene el wearable en la mano pulsa BOOT: QR nuevo y el token anterior ya no confirma.
+        Assert.Equal(SincronizarPantallaDispositivo.QrPublicado, await _e.AtenderSolicitud().EjecutarAsync("ESP32-001", boton));
+        Assert.Equal("mostrar-qr", _e.Comandos.Publicados.Last().Comando.Accion);
+        var confirmada = await _e.ConfirmarVinculacion().EjecutarAsync(Confirmacion(escaneo.Valor.TokenVinculacion, _e.AgregarCama().Id));
+        Assert.Equal(ErroresVinculacion.VinculacionNoValida.Codigo, confirmada.Error.Codigo);
+    }
+
+    [Fact]
+    public async Task Si_la_enfermera_sale_sin_confirmar_el_wearable_vuelve_a_mostrar_un_qr_al_instante()
+    {
+        var sensor = await SensorEnLineaAsync();
+        var escaneo = await _e.EscanearQr().EjecutarAsync(new EscanearQrComando(UltimoQr("ESP32-001"), _e.EnfermeraId, null));
+        Assert.Equal("emparejando", _e.Comandos.Publicados.Last().Comando.Accion);
+
+        var cancelado = await _e.CancelarEmparejamiento().EjecutarAsync(
+            new CancelarEmparejamientoComando(escaneo.Valor.TokenVinculacion, _e.EnfermeraId, "10.0.0.7"));
+
+        Assert.True(cancelado.EsExito);
+        Assert.Equal(("mostrar-qr", true), (_e.Comandos.Publicados.Last().Comando.Accion, _e.Comandos.Publicados.Last().Retenido));
+        Assert.Contains(_e.Auditoria.Registros, r => r.Accion == AccionAuditoria.EmparejamientoCancelado);
+        Assert.Equal(EstadoDispositivo.Disponible, sensor.Estado);
+
+        // El QR nuevo se puede escanear de inmediato.
+        var otraVez = await _e.EscanearQr().EjecutarAsync(new EscanearQrComando(UltimoQr("ESP32-001"), _e.EnfermeraId, null));
+        Assert.True(otraVez.EsExito);
+    }
+
+    [Fact]
+    public async Task Cancelar_con_un_token_que_ya_no_es_el_vigente_no_toca_el_escaneo_de_otra_enfermera()
+    {
+        await SensorEnLineaAsync();
+        var qr = UltimoQr("ESP32-001");
+        var primero = await _e.EscanearQr().EjecutarAsync(new EscanearQrComando(qr, _e.EnfermeraId, null));
+        var segundo = await _e.EscanearQr().EjecutarAsync(new EscanearQrComando(qr, _e.EnfermeraId, null));
+        var publicados = _e.Comandos.Publicados.Count;
+
+        var cancelado = await _e.CancelarEmparejamiento().EjecutarAsync(
+            new CancelarEmparejamientoComando(primero.Valor.TokenVinculacion, _e.EnfermeraId, null));
+
+        Assert.True(cancelado.EsExito);
+        Assert.Equal(publicados, _e.Comandos.Publicados.Count);
+        var confirmada = await _e.ConfirmarVinculacion().EjecutarAsync(Confirmacion(segundo.Valor.TokenVinculacion, _e.AgregarCama().Id));
+        Assert.True(confirmada.EsExito);
+    }
+
+    [Fact]
+    public async Task Cancelar_sin_token_es_un_error_de_validacion()
+    {
+        var resultado = await _e.CancelarEmparejamiento().EjecutarAsync(new CancelarEmparejamientoComando(" ", _e.EnfermeraId, null));
+
+        Assert.Equal(TipoError.Validacion, resultado.Error.Tipo);
+        Assert.Contains("tokenVinculacion", resultado.Error.Detalles.Keys);
+    }
+
+    [Fact]
+    public async Task Tras_vincular_por_qr_el_wearable_no_toma_datos_hasta_que_la_enfermera_inicia_la_toma()
+    {
+        await SensorEnLineaAsync();
+        var escaneo = await _e.EscanearQr().EjecutarAsync(new EscanearQrComando(UltimoQr("ESP32-001"), _e.EnfermeraId, null));
+        var confirmada = await _e.ConfirmarVinculacion().EjecutarAsync(Confirmacion(escaneo.Valor.TokenVinculacion, _e.AgregarCama().Id));
+        var pacienteId = confirmada.Valor.Respuesta.Paciente.Id;
+
+        Assert.Null(confirmada.Valor.Respuesta.Dispositivo.TomaIniciadaEn);
+        Assert.Equal(new Vinculado("MED-B-01", "R.M.", Toma: false), _e.Comandos.Publicados.Last().Comando);
+
+        // Lo que mide mientras se coloca se descarta, sin dejar una incidencia por lectura.
+        var antes = await _e.RegistrarLectura().EjecutarAsync(Lectura("ESP32-001", _e.Reloj.AhoraUtc));
+        Assert.Equal(nameof(EstadoIngesta.Rechazada), antes.Valor.Estado);
+        Assert.Equal(nameof(TipoIncidencia.TomaNoIniciada), Assert.Single(antes.Valor.Incidencias).Tipo);
+        Assert.Empty(_e.Historial.Lecturas);
+        Assert.Empty(_e.Historial.Incidencias);
+        Assert.True(Assert.Single((await _e.ListarPacientesMonitoreados().EjecutarAsync()).Valor.Items).TomaSensorPendiente);
+
+        _e.Reloj.Avanzar(TimeSpan.FromSeconds(40));
+        var iniciada = await _e.IniciarTomaSensor().EjecutarAsync(new IniciarTomaSensorComando(pacienteId, _e.EnfermeraId, "10.0.0.7"));
+
+        Assert.True(iniciada.EsExito);
+        Assert.Equal(_e.Reloj.AhoraUtc, iniciada.Valor.TomaIniciadaEn);
+        Assert.Equal("en-linea", iniciada.Valor.ConexionSensor);
+        Assert.Equal(new Vinculado("MED-B-01", "R.M.", Toma: true), _e.Comandos.Publicados.Last().Comando);
+        Assert.Contains("ESP32-001", _e.Resolutor.Invalidaciones);
+        Assert.Contains(_e.Auditoria.Registros, r => r.Accion == AccionAuditoria.TomaSensorIniciada);
+
+        // Una lectura del búfer medida antes del inicio tampoco entra; las de después, sí.
+        var delBufer = await _e.RegistrarLectura().EjecutarAsync(Lectura("ESP32-001", _e.Reloj.AhoraUtc.AddSeconds(-5)));
+        Assert.Equal(nameof(EstadoIngesta.Rechazada), delBufer.Valor.Estado);
+        var despues = await _e.RegistrarLectura().EjecutarAsync(Lectura("ESP32-001", _e.Reloj.AhoraUtc.AddSeconds(1)));
+        Assert.Equal(nameof(EstadoIngesta.Aceptada), despues.Valor.Estado);
+        Assert.False(Assert.Single((await _e.ListarPacientesMonitoreados().EjecutarAsync()).Valor.Items).TomaSensorPendiente);
+
+        // Repetirlo no cambia la hora de inicio ni vuelve a auditar.
+        _e.Reloj.Avanzar(TimeSpan.FromMinutes(1));
+        var otraVez = await _e.IniciarTomaSensor().EjecutarAsync(new IniciarTomaSensorComando(pacienteId, _e.EnfermeraId, null));
+        Assert.Equal(iniciada.Valor.TomaIniciadaEn, otraVez.Valor.TomaIniciadaEn);
+        Assert.Single(_e.Auditoria.Registros, r => r.Accion == AccionAuditoria.TomaSensorIniciada);
+    }
+
+    [Fact]
+    public async Task La_vinculacion_manual_inicia_la_toma_en_el_mismo_momento()
+    {
+        var sensor = _e.AgregarDispositivo("ESP32-009");
+        var ingreso = await _e.RegistrarIngresoPaciente().EjecutarAsync(new RegistrarIngresoPacienteComando(
+            "Rosa Mendoza Quispe", "Dni", "45879632", "1958-04-12", null, _e.AgregarCama().Id, "Neumonía", _e.EnfermeraId, null));
+
+        var vinculado = await _e.VincularDispositivo().EjecutarAsync(new VincularDispositivoComando(ingreso.Valor.Id, sensor.Id, _e.EnfermeraId, null));
+
+        Assert.True(vinculado.EsExito);
+        Assert.Equal(new Vinculado("MED-B-01", "R.M.", Toma: true), _e.Comandos.Publicados.Last().Comando);
+        var aceptada = await _e.RegistrarLectura().EjecutarAsync(Lectura("ESP32-009", _e.Reloj.AhoraUtc));
+        Assert.Equal(nameof(EstadoIngesta.Aceptada), aceptada.Valor.Estado);
+    }
+
+    [Fact]
+    public async Task Iniciar_la_toma_de_un_paciente_sin_sensor_responde_404()
+    {
+        var ingreso = await _e.RegistrarIngresoPaciente().EjecutarAsync(new RegistrarIngresoPacienteComando(
+            "Rosa Mendoza Quispe", "Dni", "45879632", "1958-04-12", null, _e.AgregarCama().Id, "Neumonía", _e.EnfermeraId, null));
+
+        var resultado = await _e.IniciarTomaSensor().EjecutarAsync(new IniciarTomaSensorComando(ingreso.Valor.Id, _e.EnfermeraId, null));
+
+        Assert.Equal(ErroresPaciente.SinDispositivo.Codigo, resultado.Error.Codigo);
+    }
+
+    private static LecturaTelemetria Lectura(string codigo, DateTime medidoEn) =>
+        new(codigo, medidoEn, 1, new SignosMedidos(Fc: 82, Spo2: 97, Temperatura: 36.8m), Caida: false, OrigenLectura.ApiDesarrollo);
 
     [Fact]
     public async Task Si_el_historial_falla_la_vinculacion_queda_hecha_y_se_avisa_que_registren_la_toma_de_nuevo()

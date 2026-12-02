@@ -12,7 +12,7 @@ En desarrollo, el broker es el del proyecto IoT (`IOT/tesis_V01/broker`, puerto 
 ESP32 (usuario = código)  ──QoS 1──>  Mosquitto (IOT/tesis_V01/broker)  ──QoS 1──>  ReceptorMqtt (backend)
    device/ESP32-001/telemetria                                                       → MensajeTelemetria → IRegistrarLectura
    device/ESP32-001/estado       (online / offline, retenido)                        → presencia + QR o "vinculado"
-   device/ESP32-001/solicitudes  {"accion":"solicitar-qr"}                           → QR nuevo
+   device/ESP32-001/solicitudes  {"accion":"solicitar-qr"[,"motivo":"boton"]}       → QR nuevo
 
 ESP32  <──QoS 1──  Mosquitto  <──QoS 1──  backend (misma conexión)
    device/ESP32-001/comandos     mostrar-qr, emparejando, vinculado, desvinculado, repetir-medicion
@@ -23,7 +23,7 @@ ESP32  <──QoS 1──  Mosquitto  <──QoS 1──  backend (misma conexi�
 | Tópico de lecturas | `device/{codigo}/telemetria`. `{codigo}` es el código del dispositivo registrado en Vitalify (patrón `^[A-Z0-9-]{3,32}$`, por ejemplo `ESP32-001`). Es también el usuario MQTT del wearable |
 | Tópico de estado | `device/{codigo}/estado`: `online` al conectar y `offline` como *last will* (lo publica el broker si el ESP32 desaparece). Ambos son retenidos |
 | Tópico de comandos | `device/{codigo}/comandos`: lo publica el backend y lo lee el wearable (ver [Comandos al wearable](#comandos-al-wearable)) |
-| Tópico de solicitudes | `device/{codigo}/solicitudes`: el wearable pide un QR nuevo con `{"accion":"solicitar-qr"}` |
+| Tópico de solicitudes | `device/{codigo}/solicitudes`: el wearable pide un QR nuevo con `{"accion":"solicitar-qr"}`; con BOOT (firmware 2.6), `{"accion":"solicitar-qr","motivo":"boton"}` |
 | QoS | **1** (al menos una vez), en el wearable y en el backend |
 | Formato | JSON en UTF-8 |
 | Frecuencia | Una lectura por segundo (desde el 2026-11-21, para ver los signos en vivo en la app; antes, cada 10 s), y otra al instante si se confirma una caída. Sin red, el búfer del wearable guarda una cada 10 s y todas las caídas |
@@ -78,7 +78,7 @@ Con QoS 1, **el mismo mensaje puede llegar dos veces**: por ejemplo, si el PUBAC
   - Sin dedo no van `fc` ni `spo2`, salvo que la FC venga del ECG; sin sonda no va `temp`; sin paciente conectado no se envía nada.
   - **`bateria`** (0–100 %) va solo si el wearable tiene el divisor de la batería en el pin VP (`bateria.h` del firmware); sin él se omite. No es un signo: sola no hace una lectura.
   - **No mide `pas` ni `pad`.** La presión, el nivel de conciencia y el oxígeno suplementario los registra la enfermera con el asistente de toma manual (ver `docs/motor-clinico.md`).
-  - **Solo envía mientras está `vinculado`** (ver [Comandos al wearable](#comandos-al-wearable)).
+  - **Solo envía mientras está `vinculado` y con la toma iniciada** (`"toma":true`; ver [Comandos al wearable](#comandos-al-wearable)).
   - `seq` vuelve a 0 cuando el ESP32 se reinicia.
 
 Ejemplos reales, generados por `construirJsonTelemetria` del firmware:
@@ -110,8 +110,9 @@ Las reglas se aplican en este orden:
    - La resolución dispositivo → hospitalización se guarda en caché durante **15 s** (`Telemetria__SegundosCacheDispositivo`).
    - Vincular, liberar o egresar invalidan esa caché en la misma instancia. Con varias instancias, un vínculo nuevo o liberado tarda como máximo 15 s en reflejarse en las demás.
 3. **Anterior a la vinculación.** Si `ts` es anterior al momento en que se vinculó el sensor a la hospitalización actual (`asignado_en`), la lectura se rechaza con la incidencia `AnteriorAVinculacion`: no es de este paciente. Pasa, por ejemplo, si el wearable vacía el búfer offline del paciente anterior después de un re-vínculo. Se revisa antes que los duplicados.
-4. **Duplicados.** Si ya existe una lectura con el mismo `(dispositivo, ts)`, el resultado es `Duplicada`: no se guarda otra fila ni se registra ninguna incidencia.
-5. **Plausibilidad fisiológica.** Una variable fuera de rango se descarta sola, con la incidencia `FueraDeRango`, y las demás variables válidas de la misma lectura se guardan. Los rangos no son clínicos: sirven para detectar errores del sensor.
+4. **Toma sin iniciar.** Tras vincular por QR, la toma queda pendiente hasta que la enfermera confirma que el wearable está colocado (`POST /pacientes/{id}/dispositivo/toma`). Una lectura sin toma, o medida antes de `toma_iniciada_en`, se rechaza con `TomaNoIniciada` **sin guardar una incidencia**: el firmware anterior a 2.6 ignora `"toma":false` y envía una por segundo igual. La vinculación manual inicia la toma al vincular.
+5. **Duplicados.** Si ya existe una lectura con el mismo `(dispositivo, ts)`, el resultado es `Duplicada`: no se guarda otra fila ni se registra ninguna incidencia.
+6. **Plausibilidad fisiológica.** Una variable fuera de rango se descarta sola, con la incidencia `FueraDeRango`, y las demás variables válidas de la misma lectura se guardan. Los rangos no son clínicos: sirven para detectar errores del sensor.
 
    | Variable | Rango válido (por defecto) | Configuración |
    |---|---|---|
@@ -171,7 +172,7 @@ El backend le habla al wearable por `device/{codigo}/comandos`, con QoS 1 y JSON
 |---|:-:|---|---|
 | `mostrar-qr` | sí | `{"accion":"mostrar-qr","qr":"VTF1:ESP32-001:K7P3QX9M","expira":"2026-11-02T15:10:00Z"}` | Al conectarse sin vincular, al pedirlo, al vencer el anterior y tras liberar el sensor |
 | `emparejando` | no | `{"accion":"emparejando","expira":"2026-11-02T15:05:00Z"}` | Una enfermera escaneó el QR y está registrando al paciente. `expira` es hasta cuándo puede confirmar la app (el vencimiento de su token) |
-| `vinculado` | sí | `{"accion":"vinculado","cama":"MED-B-01","iniciales":"R.M."}` | Se confirmó la vinculación (o se reconectó estando vinculado) |
+| `vinculado` | sí | `{"accion":"vinculado","cama":"MED-B-01","iniciales":"R.M.","toma":false}` | Se confirmó la vinculación (o se reconectó estando vinculado). `toma`: si ya puede enviar. Por QR llega en `false` y, cuando la enfermera confirma que está colocado, otra vez con `true`. La vinculación manual la manda en `true` |
 | `desvinculado` | sí | `{"accion":"desvinculado"}` | Egreso o liberación del sensor (le sigue un `mostrar-qr`) |
 | `repetir-medicion` | no | `{"accion":"repetir-medicion","variable":"presion","motivo":"..."}` | Llegó una medición incompleta (por ejemplo, PAS sin PAD). La incidencia queda con `requiere_nueva_lectura` |
 
@@ -188,7 +189,8 @@ El backend le habla al wearable por `device/{codigo}/comandos`, con QoS 1 y JSON
    |---|---|---|---|
    | `esperando-qr` (al arrancar) | `mostrar-qr` o `desvinculado` | El QR y "Escanee para vincular" | **No envía** |
    | `emparejando` | `emparejando` | "Emparejando…" y cuánto le queda a la app | No envía |
-   | `vinculado` | `vinculado` | Cama e iniciales (por ejemplo, `MED-B-01 · R.M.`) | Envía una lectura por segundo y al instante si hay una caída |
+   | `vinculado` sin toma | `vinculado` con `"toma":false` | "Conectado", cama e iniciales y si ya detecta el dedo y los electrodos | **No envía ni guarda**: descarta el búfer |
+   | `vinculado` | `vinculado` con `"toma":true` (o sin el campo: un backend anterior) | Cama e iniciales (por ejemplo, `MED-B-01 · R.M.`) | Envía una lectura por segundo y al instante si hay una caída |
 
    Un `mostrar-qr` o un `desvinculado` también hace volver a `esperando-qr` desde cualquier estado.
 3. **Dibujar el QR** a partir del texto de `qr`. El firmware (`tesis/vinculacion.cpp` y `tesis/pantallas.cpp`) lo hace así:
@@ -198,8 +200,8 @@ El backend le habla al wearable por `device/{codigo}/comandos`, con QoS 1 y JSON
    - a 4 px del borde de arriba: en las OLED bicolor, la franja sin píxeles entre las filas 15 y 16 cortaba los patrones de posición y el QR no se leía.
 
    Se comprobó con un lector de QR (zxing) sobre la imagen que dibuja el firmware, con y sin esa franja. Si `expira` ya pasó, mostrar "Código vencido" y pedir otro.
-4. **No enviar telemetría hasta `vinculado`.** Al pasar a `esperando-qr`, **descartar el búfer offline**: esas lecturas eran del paciente anterior. Tras reconectarse, esperar el primer comando retenido antes de vaciar el búfer.
-5. **Pedir un QR** publicando `{"accion":"solicitar-qr"}` en `device/{codigo}/solicitudes` (QoS 1). Hacerlo si al conectarse no llega ningún comando en unos segundos, si el QR venció, si se pulsa el botón y **si pasó el `expira` de `emparejando` sin que llegue `vinculado`** (sin hora o sin `expira`, a los 6 min). La pantalla nunca debe quedarse en "Emparejando": si la app todavía puede confirmar, el backend responde `emparejando` otra vez; si no, un `mostrar-qr` nuevo.
+4. **No enviar telemetría hasta `vinculado` con `"toma":true`.** Al pasar a `esperando-qr` o a `vinculado` sin toma, **descartar el búfer offline**: esas lecturas eran del paciente anterior o de antes de colocarlo. Tras reconectarse, esperar el primer comando retenido antes de vaciar el búfer.
+5. **Pedir un QR** publicando `{"accion":"solicitar-qr"}` en `device/{codigo}/solicitudes` (QoS 1). Hacerlo si al conectarse no llega ningún comando en unos segundos, si el QR venció, si se pulsa el botón y **si pasó el `expira` de `emparejando` sin que llegue `vinculado`** (sin hora o sin `expira`, a los 6 min). La pantalla nunca debe quedarse en "Emparejando": si la app todavía puede confirmar, el backend responde `emparejando` otra vez; si no, un `mostrar-qr` nuevo. **Con el botón, agregar `"motivo":"boton"`** (firmware 2.6): una persona con el wearable en la mano abandona el emparejamiento y el backend publica un `mostrar-qr` nuevo aunque la app todavía pudiera confirmar.
 6. **`repetir-medicion`:** avisar en la OLED. Hoy el wearable no mide presión, así que no debería llegar.
 
 ### Broker

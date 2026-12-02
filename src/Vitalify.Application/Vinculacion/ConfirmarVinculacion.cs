@@ -40,8 +40,10 @@ public sealed record VinculacionConfirmada(VinculacionConfirmadaDto Respuesta, E
 /// <item>En una transacción de la base transaccional: ingreso, vinculación y código marcado como usado.</item>
 /// <item>Observación y evaluación en el historial. Si falla, el paciente ya quedó vinculado: se responde 201 con el
 /// aviso de registrar la observación de nuevo.</item>
-/// <item>Se invalida la caché del dispositivo y se publica <c>vinculado</c> con cama e iniciales.</item>
+/// <item>Se invalida la caché del dispositivo y se publica <c>vinculado</c> con cama, iniciales y <c>"toma":false</c>.</item>
 /// </list>
+/// La toma del sensor queda pendiente: la app pregunta a la enfermera si el wearable ya está colocado y entonces llama a
+/// <see cref="Pacientes.IniciarTomaSensor"/>. Lo que el wearable mida antes no se guarda ni se puntúa.
 /// </summary>
 public sealed class ConfirmarVinculacion(
     IValidator<RegistrarIngresoPacienteComando> validadorIngreso,
@@ -136,7 +138,8 @@ public sealed class ConfirmarVinculacion(
 
         // 2. Una transacción: ingreso, vinculación y código usado.
         codigo.MarcarUsado(ahora);
-        var asignacion = await vincular.PrepararAsync(dispositivo, hospitalizacion, comando.UsuarioId, comando.Ip, AccionAuditoria.VinculacionPorQr, ct);
+        var asignacion = await vincular.PrepararAsync(
+            dispositivo, hospitalizacion, comando.UsuarioId, comando.Ip, AccionAuditoria.VinculacionPorQr, iniciarToma: false, ct);
         if (!asignacion.EsExito)
         {
             return asignacion.Error;
@@ -174,13 +177,15 @@ public sealed class ConfirmarVinculacion(
             fallo = ex;
         }
 
-        // 4. El wearable pasa a "vinculado" y empieza a enviar telemetría.
-        await servicioCodigos.PublicarVinculadoAsync(dispositivo.Codigo, cama.Codigo, paciente.NombreCompleto, ct);
+        // 4. El wearable pasa a "vinculado", todavía sin enviar telemetría: espera a que la enfermera inicie la toma.
+        await servicioCodigos.PublicarVinculadoAsync(dispositivo.Codigo, cama.Codigo, paciente.NombreCompleto, toma: false, ct);
 
         var asignada = asignacion.Valor;
         var respuesta = new VinculacionConfirmadaDto(
-            FichaPacienteDto.Desde(paciente, preparado.Valor.Lectura(dispositivo.Id, dispositivo.Codigo, asignada.AsignadoEn), DateOnly.FromDateTime(ahora)),
-            new DispositivoVinculadoDto(dispositivo.Id, dispositivo.Codigo, asignada.AsignadoEn),
+            FichaPacienteDto.Desde(
+                paciente, preparado.Valor.Lectura(dispositivo.Id, dispositivo.Codigo, asignada.AsignadoEn, asignada.TomaIniciadaEn),
+                DateOnly.FromDateTime(ahora)),
+            new DispositivoVinculadoDto(dispositivo.Id, dispositivo.Codigo, asignada.AsignadoEn, asignada.TomaIniciadaEn),
             riesgo,
             fallo is null ? [] : [AvisosClinicos.ObservacionInicialNoGuardada]);
         return new VinculacionConfirmada(respuesta, fallo);
