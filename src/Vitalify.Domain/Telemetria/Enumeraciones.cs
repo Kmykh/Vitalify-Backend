@@ -29,6 +29,12 @@ public enum TipoIncidencia
 
     /// <summary>Medida antes de la vinculación vigente: es del búfer de otro paciente (o de antes de vincular).</summary>
     AnteriorAVinculacion = 6,
+
+    /// <summary>
+    /// La enfermera todavía no inició la toma (o se midió antes de iniciarla): el wearable se estaba emparejando o
+    /// colocando. No se guarda una incidencia por lectura: el firmware anterior a 2.6 envía igual una por segundo.
+    /// </summary>
+    TomaNoIniciada = 7,
 }
 
 /// <summary>Estado de una variable al leerla: se calcula con la hora actual, no se guarda.</summary>
