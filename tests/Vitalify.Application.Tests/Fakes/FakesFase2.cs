@@ -161,13 +161,13 @@ public sealed class RepositorioHospitalizacionesEnMemoria : IRepositorioHospital
             where d.Codigo == codigoDispositivo
             join a in Asignaciones.Where(a => a.EstaVigente) on d.Id equals a.DispositivoId
             join h in Hospitalizaciones.Where(h => h.EstaActiva) on a.HospitalizacionId equals h.Id
-            select new HospitalizacionPorDispositivoDto(h.Id, h.PacienteId, h.CamaId, d.Id, a.Id, a.AsignadoEn, h.EscalaSpo2);
+            select new HospitalizacionPorDispositivoDto(h.Id, h.PacienteId, h.CamaId, d.Id, a.Id, a.AsignadoEn, a.TomaIniciadaEn, h.EscalaSpo2);
         return Task.FromResult(resultado.SingleOrDefault());
     }
 
     public Task<Application.Vinculacion.DispositivoEnCama?> ObtenerVinculoDispositivoAsync(Guid dispositivoId, CancellationToken ct = default) =>
         Task.FromResult(Lecturas().Where(l => l.DispositivoId == dispositivoId)
-            .Select(l => new Application.Vinculacion.DispositivoEnCama(l.CodigoCama, l.NombreCompleto)).SingleOrDefault());
+            .Select(l => new Application.Vinculacion.DispositivoEnCama(l.CodigoCama, l.NombreCompleto, l.TomaIniciadaEn is not null)).SingleOrDefault());
 
     public Task<IReadOnlyList<string>> ListarCodigosDispositivosVinculadosAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<string>>(Lecturas().Where(l => l.CodigoDispositivo is not null).Select(l => l.CodigoDispositivo!).Order().ToList());
@@ -185,5 +185,5 @@ public sealed class RepositorioHospitalizacionesEnMemoria : IRepositorioHospital
         select new HospitalizacionActivaLectura(
             p.Id, p.NombreCompleto, p.TipoDocumento, p.NumeroDocumento, p.FechaNacimiento, p.FechaNacimientoEstimada,
             h.Id, h.DiagnosticoIngreso, h.IngresoEn, c.Id, c.Codigo, Servicios.Servicios.Single(s => s.Id == c.ServicioId).Nombre, c.ServicioId,
-            d?.Id, d?.Codigo, a?.AsignadoEn);
+            d?.Id, d?.Codigo, a?.AsignadoEn, a?.TomaIniciadaEn);
 }

@@ -122,6 +122,9 @@ public sealed class Escenario
     public LiberarDispositivo LiberarDispositivo() =>
         new(Pacientes, Dispositivos, Hospitalizaciones, Auditoria, UnidadDeTrabajo, Resolutor, ServicioCodigos(), Reloj);
 
+    public IniciarTomaSensor IniciarTomaSensor() =>
+        new(Pacientes, Dispositivos, Hospitalizaciones, Auditoria, UnidadDeTrabajo, Resolutor, Presencia, ServicioCodigos(), Reloj);
+
     public RegistrarEgreso RegistrarEgreso() =>
         new(new RegistrarEgresoValidador(), Pacientes, Dispositivos, Hospitalizaciones, Auditoria, UnidadDeTrabajo, Resolutor, ServicioCodigos(), Reloj,
             new CierrePlanCuidados(Plan, Auditoria), NotificadorPlan());
@@ -137,6 +140,8 @@ public sealed class Escenario
 
     public EscanearQr EscanearQr() =>
         new(Dispositivos, Codigos, Presencia, ServicioCodigos(), Comandos, Auditoria, UnidadDeTrabajo, Vinculacion, Reloj);
+
+    public CancelarEmparejamiento CancelarEmparejamiento() => new(Codigos, Dispositivos, ServicioCodigos(), Auditoria, Reloj);
 
     public RenovarCodigosVinculacion RenovarCodigos() => new(Presencia, Dispositivos, Codigos, ServicioCodigos(), Reloj);
 

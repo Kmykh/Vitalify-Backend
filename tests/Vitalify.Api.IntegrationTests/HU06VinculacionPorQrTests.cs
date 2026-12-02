@@ -8,6 +8,7 @@ using Vitalify.Api.IntegrationTests.Infraestructura;
 using Vitalify.Application.Dispositivos;
 using Vitalify.Application.Pacientes;
 using Vitalify.Application.Vinculacion;
+using Vitalify.Domain.Alertas;
 using Vitalify.Domain.Auditoria;
 using Vitalify.Domain.Dispositivos;
 using Vitalify.Domain.Hospitalizaciones;
@@ -235,6 +236,7 @@ public partial class HU06VinculacionPorQrTests(FabricaVitalify fabrica) : Prueba
         var activa = cuerpo.Paciente.HospitalizacionActiva!;
         Assert.Equal((cama.Codigo, sensor.Codigo), (activa.Cama.Codigo, activa.Dispositivo!.Codigo));
         Assert.Equal(sensor.Id, cuerpo.Dispositivo.Id);
+        Assert.Null(cuerpo.Dispositivo.TomaIniciadaEn);
         Assert.Empty(cuerpo.Avisos);
 
         // Primer NEWS2/MEWS con la observación inicial: presión promediada (132/85), A, aire y FR 16.
@@ -252,9 +254,9 @@ public partial class HU06VinculacionPorQrTests(FabricaVitalify fabrica) : Prueba
         Assert.Equal(((int?)132, (int?)85, 2, "2026.11.1"), (observacion.Pas, observacion.Pad, observacion.LecturasPa!.Count, observacion.VersionGuia));
         Assert.True(await Fabrica.ConsultarHistorialAsync(db => db.Evaluaciones.AnyAsync(e => e.HospitalizacionId == activa.Id)));
 
-        // El wearable recibe "vinculado" con la cama y las iniciales: nada más del paciente.
+        // El wearable recibe "vinculado" con la cama y las iniciales (nada más del paciente) y todavía sin tomar datos.
         var vinculado = Fabrica.Comandos.De(sensor.Codigo).Last();
-        Assert.Equal(($$"""{"accion":"vinculado","cama":"{{cama.Codigo}}","iniciales":"R.M."}""", true), (vinculado.Json, vinculado.Retenido));
+        Assert.Equal(($$"""{"accion":"vinculado","cama":"{{cama.Codigo}}","iniciales":"R.M.","toma":false}""", true), (vinculado.Json, vinculado.Retenido));
 
         var auditoria = await Fabrica.ConsultarAsync(db => db.Auditoria
             .Where(a => a.Detalle!.Contains(activa.Id.ToString()) || a.Detalle.Contains(sensor.Id.ToString())).ToListAsync());
@@ -368,7 +370,7 @@ public partial class HU06VinculacionPorQrTests(FabricaVitalify fabrica) : Prueba
         Assert.Equal(HttpStatusCode.OK, (await enfermera.VincularAsync(ficha.Id, sensor.Id)).StatusCode);
 
         var vinculado = Fabrica.Comandos.De(sensor.Codigo).Last();
-        Assert.Equal(($$"""{"accion":"vinculado","cama":"{{cama.Codigo}}","iniciales":"P.P."}""", true), (vinculado.Json, vinculado.Retenido));
+        Assert.Equal(($$"""{"accion":"vinculado","cama":"{{cama.Codigo}}","iniciales":"P.P.","toma":true}""", true), (vinculado.Json, vinculado.Retenido));
         Assert.Equal(HttpStatusCode.NotFound, (await EscanearAsync(enfermera, qr)).StatusCode);
 
         // Si el ESP32 se reinicia, al volver a conectarse recibe "vinculado" otra vez, no un QR.
@@ -463,7 +465,8 @@ public partial class HU06VinculacionPorQrTests(FabricaVitalify fabrica) : Prueba
         await EscanearOkAsync(enfermera, Fabrica.Comandos.UltimoQr(sensor.Codigo));
         var qrEscaneado = Fabrica.Comandos.UltimoQr(sensor.Codigo);
 
-        // Botón BOOT durante el registro: la app todavía puede confirmar, así que el wearable vuelve a "emparejando".
+        // El wearable solo (al reconectarse) durante el registro: la app todavía puede confirmar, así que vuelve a
+        // "emparejando". (Con BOOT, una persona sí lo cancela: QR_E9.)
         Assert.Equal(SincronizarPantallaDispositivo.Emparejando, await Fabrica.SimularSolicitudQrAsync(sensor.Codigo));
         Assert.Equal("emparejando", Fabrica.Comandos.De(sensor.Codigo).Last().Comando.Accion);
         Assert.Equal(qrEscaneado, Fabrica.Comandos.UltimoQr(sensor.Codigo));
@@ -476,5 +479,108 @@ public partial class HU06VinculacionPorQrTests(FabricaVitalify fabrica) : Prueba
 
         Assert.Equal("mostrar-qr", Fabrica.Comandos.De(sensor.Codigo).Last().Comando.Accion);
         Assert.NotEqual(qrEscaneado, Fabrica.Comandos.UltimoQr(sensor.Codigo));
+    }
+
+    [Fact]
+    public async Task QR_E8_LaEnfermeraSaleSinConfirmar_ElWearableVuelveAMostrarUnQrAlInstante()
+    {
+        var sensor = await SensorEnLineaAsync();
+        var enfermera = await ClienteEnfermeraAsync();
+        var qrEscaneado = Fabrica.Comandos.UltimoQr(sensor.Codigo);
+        var escaneo = await EscanearOkAsync(enfermera, qrEscaneado);
+        Assert.Equal("emparejando", Fabrica.Comandos.De(sensor.Codigo).Last().Comando.Accion);
+
+        // Vuelve atrás en la app: no hay que esperar los 5 minutos del token.
+        var cancelada = await enfermera.PostAsJsonAsync("/api/v1/vinculaciones/cancelar", new { tokenVinculacion = escaneo.TokenVinculacion });
+
+        Assert.Equal(HttpStatusCode.NoContent, cancelada.StatusCode);
+        var ultimo = Fabrica.Comandos.De(sensor.Codigo).Last();
+        Assert.Equal(("mostrar-qr", true), (ultimo.Comando.Accion, ultimo.Retenido));
+        Assert.NotEqual(qrEscaneado, Fabrica.Comandos.UltimoQr(sensor.Codigo));
+        Assert.True(await Fabrica.ConsultarAsync(db => db.Auditoria.AnyAsync(
+            a => a.Accion == AccionAuditoria.EmparejamientoCancelado && a.Detalle!.Contains(sensor.Id.ToString()))));
+
+        // El token cancelado ya no confirma, y el QR nuevo se escanea enseguida.
+        var tarde = await ConfirmarAsync(enfermera, escaneo.TokenVinculacion, PacienteNuevo(ClienteApi.NuevoDni()), (await (await ClienteAdministradorAsync()).CrearCamaAsync()).Id);
+        Assert.Equal("vinculacion-no-valida", (await tarde.LeerProblemaAsync()).Type);
+        await EscanearOkAsync(enfermera, Fabrica.Comandos.UltimoQr(sensor.Codigo));
+
+        // Cancelar otra vez (o con un token que ya no vale) no hace nada y responde igual.
+        var publicados = Fabrica.Comandos.De(sensor.Codigo).Count();
+        Assert.Equal(HttpStatusCode.NoContent, (await enfermera.PostAsJsonAsync("/api/v1/vinculaciones/cancelar", new { tokenVinculacion = escaneo.TokenVinculacion })).StatusCode);
+        Assert.Equal(publicados, Fabrica.Comandos.De(sensor.Codigo).Count());
+        Assert.Equal(HttpStatusCode.BadRequest, (await enfermera.PostAsJsonAsync("/api/v1/vinculaciones/cancelar", new { tokenVinculacion = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await (await ClienteMedicoAsync()).PostAsJsonAsync("/api/v1/vinculaciones/cancelar", new { tokenVinculacion = "x" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task QR_E9_ConBootDuranteElEmparejamiento_QuienTieneElWearableLoCancelaYRecibeUnQrNuevo()
+    {
+        var sensor = await SensorEnLineaAsync();
+        var enfermera = await ClienteEnfermeraAsync();
+        var qrEscaneado = Fabrica.Comandos.UltimoQr(sensor.Codigo);
+        var escaneo = await EscanearOkAsync(enfermera, qrEscaneado);
+
+        Assert.Equal(SincronizarPantallaDispositivo.QrPublicado, await Fabrica.SimularSolicitudQrAsync(sensor.Codigo, porBoton: true));
+
+        Assert.Equal("mostrar-qr", Fabrica.Comandos.De(sensor.Codigo).Last().Comando.Accion);
+        Assert.NotEqual(qrEscaneado, Fabrica.Comandos.UltimoQr(sensor.Codigo));
+        var tarde = await ConfirmarAsync(enfermera, escaneo.TokenVinculacion, PacienteNuevo(ClienteApi.NuevoDni()), (await (await ClienteAdministradorAsync()).CrearCamaAsync()).Id);
+        Assert.Equal("vinculacion-no-valida", (await tarde.LeerProblemaAsync()).Type);
+    }
+
+    [Fact]
+    public async Task QR_E10_TrasVincularPorQr_ElSensorNoTomaDatosHastaQueLaEnfermeraConfirmaQueEstaColocado()
+    {
+        var sensor = await SensorEnLineaAsync();
+        var administrador = await ClienteAdministradorAsync();
+        var cama = await administrador.CrearCamaAsync();
+        var enfermera = await ClienteEnfermeraAsync();
+        var escaneo = await EscanearOkAsync(enfermera, Fabrica.Comandos.UltimoQr(sensor.Codigo));
+        var cuerpo = (await (await ConfirmarAsync(enfermera, escaneo.TokenVinculacion, PacienteNuevo(ClienteApi.NuevoDni()), cama.Id))
+            .Content.ReadFromJsonAsync<VinculacionConfirmadaDto>())!;
+        var paciente = cuerpo.Paciente;
+        var hospitalizacionId = paciente.HospitalizacionActiva!.Id;
+
+        // Mientras se empareja y se coloca, lo que mide no se guarda (ni deja una incidencia por lectura).
+        var mientras = await administrador.RegistrarTelemetriaAsync(new { dispositivo = sensor.Codigo, ts = ClienteApi.Ts(Fabrica.Reloj.AhoraUtc), seq = 1, fc = 140, spo2 = 85 });
+        Assert.Equal(("Rechazada", "TomaNoIniciada"), (mientras.Estado, Assert.Single(mientras.Incidencias).Tipo));
+        Assert.False(await Fabrica.ConsultarHistorialAsync(db => db.Lecturas.AnyAsync(l => l.HospitalizacionId == hospitalizacionId)));
+        Assert.False(await Fabrica.ConsultarHistorialAsync(db => db.Incidencias.AnyAsync(i => i.HospitalizacionId == hospitalizacionId)));
+
+        var ficha = (await enfermera.GetFromJsonAsync<FichaPacienteDto>($"/api/v1/pacientes/{paciente.Id}"))!;
+        Assert.Null(ficha.HospitalizacionActiva!.Dispositivo!.TomaIniciadaEn);
+        var fila = (await enfermera.GetFromJsonAsync<PacientesMonitoreadosDto>("/api/v1/pacientes/monitoreados"))!.Items.Single(i => i.PacienteId == paciente.Id);
+        Assert.True(fila.TomaSensorPendiente);
+
+        // Sin toma no se espera ninguna lectura: no hay alerta de "sin señal".
+        using (Fabrica.Reloj.Adelantar(TimeSpan.FromMinutes(10)))
+        {
+            await Fabrica.VigilarAlertasAsync();
+        }
+
+        Assert.False(await Fabrica.ConsultarAsync(db => db.Alertas.AnyAsync(a => a.HospitalizacionId == hospitalizacionId && a.Tipo == TipoAlerta.SinSenal)));
+
+        // Solo la enfermera inicia la toma.
+        Assert.Equal(HttpStatusCode.Forbidden, (await (await ClienteMedicoAsync()).PostAsync($"/api/v1/pacientes/{paciente.Id}/dispositivo/toma", null)).StatusCode);
+
+        var respuesta = await enfermera.PostAsync($"/api/v1/pacientes/{paciente.Id}/dispositivo/toma", null);
+        Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
+        var toma = (await respuesta.Content.ReadFromJsonAsync<TomaSensorDto>())!;
+        Assert.Equal((sensor.Codigo, hospitalizacionId, "en-linea"), (toma.CodigoDispositivo, toma.HospitalizacionId, toma.ConexionSensor));
+        var vinculado = Fabrica.Comandos.De(sensor.Codigo).Last();
+        Assert.Equal(($$"""{"accion":"vinculado","cama":"{{cama.Codigo}}","iniciales":"R.M.","toma":true}""", true), (vinculado.Json, vinculado.Retenido));
+        Assert.True(await Fabrica.ConsultarAsync(db => db.Auditoria.AnyAsync(
+            a => a.Accion == AccionAuditoria.TomaSensorIniciada && a.Detalle!.Contains(hospitalizacionId.ToString()))));
+
+        // Desde ahora sí: la lectura entra y la fila deja de estar pendiente.
+        var despues = await administrador.RegistrarTelemetriaAsync(new { dispositivo = sensor.Codigo, ts = ClienteApi.Ts(Fabrica.Reloj.AhoraUtc.AddSeconds(1)), seq = 2, fc = 82, spo2 = 97 });
+        Assert.Equal("Aceptada", despues.Estado);
+        fila = (await enfermera.GetFromJsonAsync<PacientesMonitoreadosDto>("/api/v1/pacientes/monitoreados"))!.Items.Single(i => i.PacienteId == paciente.Id);
+        Assert.False(fila.TomaSensorPendiente);
+
+        // Repetirlo no cambia la hora de inicio.
+        var otraVez = (await (await enfermera.PostAsync($"/api/v1/pacientes/{paciente.Id}/dispositivo/toma", null)).Content.ReadFromJsonAsync<TomaSensorDto>())!;
+        Assert.Equal(toma.TomaIniciadaEn, otraVez.TomaIniciadaEn);
     }
 }
