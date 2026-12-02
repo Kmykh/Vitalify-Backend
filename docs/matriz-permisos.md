@@ -31,7 +31,8 @@ Control de acceso basado en roles (RBAC) de Vitalify. Cada rol tiene permisos di
 | Dispositivos (inventario y estado) | `POST /dispositivos`, `PATCH /dispositivos/{id}/estado` · `GET /dispositivos?estado=` | **G** | L | L | `SoloAdministrador` para escribir · `AdministradorOPersonalClinico` para leer |
 | Pacientes: ingreso, edición de datos básicos y egreso (HU05, HU08) | `POST /pacientes`, `PUT /pacientes/{id}`, `POST /pacientes/{id}/egreso` · `GET /pacientes`, `GET /pacientes/{id}` | — | L | **G** | `SoloEnfermera` para escribir · `PersonalClinico` para leer |
 | Vincular y liberar un sensor (HU06) | `POST /pacientes/{id}/dispositivo`, `DELETE /pacientes/{id}/dispositivo` | — | L | **G** | `SoloEnfermera` para escribir · `PersonalClinico` para leer (en la ficha) |
-| Vinculación por QR (HU06, fase 5) | `POST /vinculaciones/escaneo` (10 por minuto por usuario), `POST /vinculaciones/confirmar` | — | — | **G** | `SoloEnfermera` |
+| Iniciar la toma del sensor (el wearable ya está colocado) | `POST /pacientes/{id}/dispositivo/toma` | — | L | **G** | `SoloEnfermera`; se audita `TomaSensorIniciada`. El médico ve si está pendiente en la ficha y la lista |
+| Vinculación por QR (HU06, fase 5) | `POST /vinculaciones/escaneo` (10 por minuto por usuario), `POST /vinculaciones/confirmar`, `POST /vinculaciones/cancelar` | — | — | **G** | `SoloEnfermera`; cancelar exige el token del escaneo y se audita `EmparejamientoCancelado` |
 | Regenerar el QR de un sensor | `POST /dispositivos/{id}/qr` | **G** | **G** | **G** | `AdministradorOPersonalClinico` (no devuelve el código: solo lo muestra el wearable) |
 | Pacientes monitoreados (HU07), con última lectura y señal | `GET /pacientes/monitoreados` | — | L | L | `PersonalClinico` |
 | Signos vitales actuales (HU10, HU11 y HU12) | `GET /pacientes/{id}/signos/actual` | — | L | L | `PersonalClinico` |

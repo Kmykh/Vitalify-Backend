@@ -89,7 +89,7 @@ Hay **una sola alerta abierta** (`Pendiente` o `EnAtencion`) por hospitalizació
 |---|---|---|---|
 | `riesgo` | Evaluación con NEWS2 `bajo-medio`, `medio` o `alto`, o MEWS `medio` o `alto`. Se toma el mayor | bajo-medio → baja · medio → media · alto → alta | Enfermeras de turno. Si es alta, también los médicos del servicio |
 | `caida` | Lectura con `caida: true` | alta | Enfermeras de turno |
-| `sin-senal` | Wearable vinculado sin lecturas en `Alertas__SegundosSinSenal` (180 s), o `offline` en el broker | media | Enfermeras de turno |
+| `sin-senal` | Wearable vinculado **con la toma iniciada** sin lecturas en `Alertas__SegundosSinSenal` (180 s) desde la última lectura o el inicio de la toma, o `offline` en el broker. Mientras la enfermera no inicia la toma no se espera ninguna lectura y no se dispara | media | Enfermeras de turno |
 | `toma-pendiente` | Venció la toma manual: pasaron `proximaTomaManualEn` y `Clinico__MinutosToleranciaToma` (ver [motor-clinico.md](motor-clinico.md#vigencia-de-la-toma-manual)) | baja | Enfermeras de turno |
 | `preocupacion-clinica` | Observación con `preocupacionClinica: true` | media | Médicos del servicio |
 
