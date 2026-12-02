@@ -221,6 +221,25 @@ public class PacientesController : ControllerBase
         return resultado.EsExito ? Ok(resultado.Valor) : this.Problema(resultado.Error);
     }
 
+    /// <summary>Inicia la toma de datos del sensor vinculado: la enfermera confirma que el wearable ya está colocado.</summary>
+    /// <remarks>
+    /// Tras vincular por QR el sensor no envía ni se guarda nada hasta este paso, para no registrar lo que mide mientras
+    /// se empareja y se coloca. Desde <c>tomaIniciadaEn</c> se aceptan sus lecturas y el wearable recibe "vinculado"
+    /// con <c>"toma":true</c>. Repetirlo no cambia la hora de inicio (y vuelve a publicar el comando, por si el wearable
+    /// lo perdió). <c>conexionSensor</c> avisa si el wearable no está en línea: empezará al reconectarse.
+    /// </remarks>
+    /// <response code="200">Toma iniciada (o ya lo estaba).</response>
+    /// <response code="404">El paciente no existe, no está hospitalizado o no tiene sensor.</response>
+    [HttpPost("{id:guid}/dispositivo/toma")]
+    [Authorize(Policy = Politicas.SoloEnfermera)]
+    [ProducesResponseType<TomaSensorDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<TomaSensorDto>> IniciarTomaSensor(Guid id, [FromServices] IniciarTomaSensor iniciar, CancellationToken ct)
+    {
+        var resultado = await iniciar.EjecutarAsync(new IniciarTomaSensorComando(id, User.IdUsuario() ?? Guid.Empty, HttpContext.Ip()), ct);
+        return resultado.EsExito ? Ok(resultado.Valor) : this.Problema(resultado.Error);
+    }
+
     /// <summary>Desvincula el sensor del paciente; el sensor vuelve a Disponible y muestra un QR nuevo (HU06).</summary>
     /// <response code="204">Sensor liberado.</response>
     /// <response code="404">El paciente no existe, no está hospitalizado o no tiene sensor.</response>

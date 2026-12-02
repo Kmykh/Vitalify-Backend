@@ -121,6 +121,9 @@ public sealed record CambiarEscalaSpo2Solicitud(string? Escala, string? Motivo);
 /// <param name="Qr">Contenido del QR que muestra el wearable, por ejemplo <c>VTF1:ESP32-001:K7P3QX9M</c>.</param>
 public sealed record EscanearQrSolicitud(string? Qr);
 
+/// <param name="TokenVinculacion">El que devolvió el escaneo.</param>
+public sealed record CancelarEmparejamientoSolicitud(string? TokenVinculacion);
+
 /// <summary>Paciente de la vinculación: <c>pacienteId</c> de uno existente o los datos de uno nuevo (como en <c>POST /pacientes</c>).</summary>
 /// <param name="PacienteId">Paciente ya registrado y sin hospitalización activa. Si se envía, los demás datos se ignoran.</param>
 /// <param name="NombreCompleto">Entre 3 y 150 caracteres.</param>
