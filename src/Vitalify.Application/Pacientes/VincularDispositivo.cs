@@ -61,7 +61,9 @@ public sealed class VincularDispositivo(
                 : ErroresPaciente.YaTieneDispositivo;
         }
 
-        var asignacion = await PrepararAsync(dispositivo, hospitalizacion, comando.UsuarioId, comando.Ip, AccionAuditoria.DispositivoVinculado, ct);
+        // Vía manual: la enfermera vincula el sensor que ya tiene puesto el paciente, así que la toma empieza ya.
+        var asignacion = await PrepararAsync(
+            dispositivo, hospitalizacion, comando.UsuarioId, comando.Ip, AccionAuditoria.DispositivoVinculado, iniciarToma: true, ct);
         if (!asignacion.EsExito)
         {
             return asignacion.Error;
@@ -74,16 +76,18 @@ public sealed class VincularDispositivo(
         }
 
         resolutorDispositivos.Invalidar(dispositivo.Codigo);
-        await servicioCodigos.PublicarVinculadoAsync(dispositivo.Codigo, cama.Codigo, paciente.NombreCompleto, ct);
+        await servicioCodigos.PublicarVinculadoAsync(dispositivo.Codigo, cama.Codigo, paciente.NombreCompleto, toma: true, ct);
         return Dto(asignacion.Valor, dispositivo, cama.Codigo, hospitalizacion);
     }
 
     /// <summary>
     /// Reglas de la vinculación sin guardar: el sensor debe estar disponible; se crea la asignación, se invalida el QR
-    /// activo del sensor y se audita con <paramref name="accion"/>. Lo reutiliza la vinculación por QR.
+    /// activo del sensor y se audita con <paramref name="accion"/>. Lo reutiliza la vinculación por QR, que deja la toma
+    /// pendiente (<paramref name="iniciarToma"/> en false) hasta que la enfermera confirma que el wearable está colocado.
     /// </summary>
     internal async Task<Resultado<AsignacionDispositivo>> PrepararAsync(
-        Dispositivo dispositivo, Hospitalizacion hospitalizacion, Guid usuarioId, string? ip, AccionAuditoria accion, CancellationToken ct)
+        Dispositivo dispositivo, Hospitalizacion hospitalizacion, Guid usuarioId, string? ip, AccionAuditoria accion, bool iniciarToma,
+        CancellationToken ct)
     {
         switch (dispositivo.Estado)
         {
@@ -97,7 +101,7 @@ public sealed class VincularDispositivo(
         }
 
         var ahora = reloj.AhoraUtc;
-        var asignacion = AsignacionDispositivo.Vincular(dispositivo, hospitalizacion, ahora, usuarioId);
+        var asignacion = AsignacionDispositivo.Vincular(dispositivo, hospitalizacion, ahora, usuarioId, iniciarToma);
         hospitalizaciones.AgregarAsignacion(asignacion);
         (await codigos.ObtenerActivoAsync(dispositivo.Id, ct))?.Invalidar(ahora);
         auditoria.Agregar(RegistroAuditoria.Registrar(

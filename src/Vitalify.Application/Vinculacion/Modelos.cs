@@ -16,7 +16,8 @@ public sealed record OpcionesVinculacion(TimeSpan VigenciaCodigo, TimeSpan Vigen
 }
 
 /// <summary>Cama y paciente de un dispositivo vinculado. El nombre solo sirve para calcular las iniciales.</summary>
-public sealed record DispositivoEnCama(string CodigoCama, string NombrePaciente);
+/// <param name="TomaIniciada">La enfermera ya inició la toma: el wearable puede enviar telemetría.</param>
+public sealed record DispositivoEnCama(string CodigoCama, string NombrePaciente, bool TomaIniciada);
 
 /// <param name="ExpiraEn">Vencimiento del QR publicado. El código en claro nunca sale por la API: solo lo muestra el wearable.</param>
 public sealed record QrGeneradoDto(Guid DispositivoId, string CodigoDispositivo, DateTime ExpiraEn);

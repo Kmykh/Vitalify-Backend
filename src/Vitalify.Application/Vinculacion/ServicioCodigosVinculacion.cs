@@ -57,18 +57,24 @@ public sealed class ServicioCodigosVinculacion(
         return new QrGeneradoDto(dispositivo.Id, dispositivo.Codigo, codigo.ExpiraEn);
     }
 
-    /// <summary>Vuelve a publicar <c>vinculado</c> (por ejemplo, si el ESP32 se reinició).</summary>
+    /// <summary>
+    /// Vuelve a publicar <c>vinculado</c> con el estado de la toma tal como está en la base (por ejemplo, si el ESP32 se
+    /// reinició, o al iniciar la toma).
+    /// </summary>
     public async Task PublicarVinculadoAsync(Dispositivo dispositivo, CancellationToken ct = default)
     {
         if (await hospitalizaciones.ObtenerVinculoDispositivoAsync(dispositivo.Id, ct) is { } vinculo)
         {
-            await PublicarVinculadoAsync(dispositivo.Codigo, vinculo.CodigoCama, vinculo.NombrePaciente, ct);
+            await PublicarVinculadoAsync(dispositivo.Codigo, vinculo.CodigoCama, vinculo.NombrePaciente, vinculo.TomaIniciada, ct);
         }
     }
 
-    /// <summary>Publica <c>vinculado</c> retenido con la cama y las iniciales: es lo único del paciente que va al wearable.</summary>
-    public Task PublicarVinculadoAsync(string codigoDispositivo, string cama, string nombrePaciente, CancellationToken ct = default) =>
-        publicador.PublicarAsync(codigoDispositivo, new Vinculado(cama, Paciente.CalcularIniciales(nombrePaciente)), retenido: true, ct);
+    /// <summary>
+    /// Publica <c>vinculado</c> retenido con la cama y las iniciales (es lo único del paciente que va al wearable) y si
+    /// ya puede enviar telemetría (<paramref name="toma"/>).
+    /// </summary>
+    public Task PublicarVinculadoAsync(string codigoDispositivo, string cama, string nombrePaciente, bool toma, CancellationToken ct = default) =>
+        publicador.PublicarAsync(codigoDispositivo, new Vinculado(cama, Paciente.CalcularIniciales(nombrePaciente), toma), retenido: true, ct);
 
     /// <summary>
     /// Tras liberar el sensor (egreso o desvinculación) publica <c>desvinculado</c> y un QR nuevo, para que quede listo

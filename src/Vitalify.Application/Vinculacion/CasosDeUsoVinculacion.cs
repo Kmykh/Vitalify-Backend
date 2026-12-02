@@ -11,7 +11,9 @@ namespace Vitalify.Application.Vinculacion;
 /// Qué debe mostrar el wearable cuando se conecta o pide un QR:
 /// <list type="bullet">
 /// <item>vinculado → se vuelve a publicar <c>vinculado</c> (por si el ESP32 se reinició);</item>
-/// <item>disponible con un escaneo en curso → <c>emparejando</c>, para no romper la vinculación de la enfermera;</item>
+/// <item>disponible con un escaneo en curso → <c>emparejando</c>, para no romper la vinculación de la enfermera; salvo
+/// que una persona haya pulsado BOOT (<c>cancelarEmparejamiento</c>): quien tiene el wearable en la mano puede
+/// abandonar un emparejamiento que quedó colgado (la app se cerró o se volvió atrás);</item>
 /// <item>disponible → un QR nuevo (<c>mostrar-qr</c>);</item>
 /// <item>en mantenimiento, dado de baja o desconocido → nada.</item>
 /// </list>
@@ -28,7 +30,8 @@ public sealed class SincronizarPantallaDispositivo(
     public const string QrPublicado = "qr";
     public const string SinCambios = "sin-cambios";
 
-    public async Task<string> EjecutarAsync(string codigoDispositivo, string motivo, CancellationToken ct = default)
+    public async Task<string> EjecutarAsync(
+        string codigoDispositivo, string motivo, CancellationToken ct = default, bool cancelarEmparejamiento = false)
     {
         var dispositivo = await dispositivos.ObtenerPorCodigoAsync(Dispositivo.NormalizarCodigo(codigoDispositivo), ct);
         if (dispositivo is null)
@@ -47,7 +50,8 @@ public sealed class SincronizarPantallaDispositivo(
             return SinCambios;
         }
 
-        if (await codigos.ObtenerActivoAsync(dispositivo.Id, ct) is { } activo && activo.TieneTokenVigente(reloj.AhoraUtc))
+        if (!cancelarEmparejamiento
+            && await codigos.ObtenerActivoAsync(dispositivo.Id, ct) is { } activo && activo.TieneTokenVigente(reloj.AhoraUtc))
         {
             await publicador.PublicarAsync(dispositivo.Codigo, new Emparejando(activo.TokenExpiraEn!.Value), retenido: false, ct);
             return Emparejando;
@@ -92,14 +96,63 @@ public sealed class RegistrarPresenciaDispositivo(IPresenciaDispositivos presenc
         presencia is null ? Desconocida : presencia.EnLinea ? EnLinea : FueraDeLinea;
 }
 
-/// <summary>Lo que pide el wearable por <c>device/{codigo}/solicitudes</c>: hoy solo <c>{"accion":"solicitar-qr"}</c>.</summary>
+/// <summary>
+/// Lo que pide el wearable por <c>device/{codigo}/solicitudes</c>: hoy solo <c>{"accion":"solicitar-qr"}</c>. Con
+/// <c>"motivo":"boton"</c> (BOOT, firmware 2.6) cancela el emparejamiento en curso y publica un QR nuevo.
+/// </summary>
 public sealed class AtenderSolicitudDispositivo(SincronizarPantallaDispositivo sincronizar)
 {
     /// <returns>Lo que se publicó, o null si la solicitud no es del contrato.</returns>
     public async Task<string?> EjecutarAsync(string codigoDispositivo, ReadOnlyMemory<byte> payload, CancellationToken ct = default) =>
-        ContratoComandos.EsSolicitudQr(payload.Span)
-            ? await sincronizar.EjecutarAsync(codigoDispositivo, "solicitado por el dispositivo", ct)
+        ContratoComandos.LeerSolicitudQr(payload.Span) is { } solicitud
+            ? await sincronizar.EjecutarAsync(
+                codigoDispositivo,
+                solicitud.PorBoton ? "botón del dispositivo" : "solicitado por el dispositivo",
+                ct,
+                cancelarEmparejamiento: solicitud.PorBoton)
             : null;
+}
+
+public sealed record CancelarEmparejamientoComando(string? TokenVinculacion, Guid UsuarioId, string? Ip);
+
+/// <summary>
+/// La enfermera salió de la vinculación por QR sin confirmarla (volvió atrás, cerró la pantalla o eligió otro sensor):
+/// el código escaneado se invalida y el wearable vuelve a mostrar un QR nuevo enseguida, en lugar de quedarse en
+/// "emparejando" hasta que vence el token. Solo cancela quien tiene el token de ese escaneo; si otra enfermera volvió a
+/// escanear el QR (el token cambió), si ya venció o ya se confirmó, no hace nada. Siempre responde lo mismo.
+/// </summary>
+public sealed class CancelarEmparejamiento(
+    IRepositorioCodigosVinculacion codigos,
+    IRepositorioDispositivos dispositivos,
+    ServicioCodigosVinculacion servicio,
+    IRepositorioAuditoria auditoria,
+    IReloj reloj)
+{
+    public async Task<Resultado<Unidad>> EjecutarAsync(CancelarEmparejamientoComando comando, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(comando.TokenVinculacion))
+        {
+            return ErroresComunes.ValidacionDeCampo("tokenVinculacion", "El token de vinculación es obligatorio: se obtiene al escanear el QR.");
+        }
+
+        var token = comando.TokenVinculacion.Trim();
+        var ahora = reloj.AhoraUtc;
+        var codigo = await codigos.ObtenerPorHashTokenAsync(CodigoVinculacion.Hash(token), ct);
+        if (codigo is null || !codigo.TokenCoincide(token, ahora)
+            || await dispositivos.ObtenerPorIdAsync(codigo.DispositivoId, ct) is not { PuedeAsignarse: true } dispositivo)
+        {
+            return Unidad.Valor;
+        }
+
+        auditoria.Agregar(RegistroAuditoria.Registrar(
+            AccionAuditoria.EmparejamientoCancelado, ahora, comando.UsuarioId, comando.Ip,
+            $"Código {codigo.Id} del dispositivo {dispositivo.Id}."));
+
+        // Invalida el código (y con él el token), guarda la auditoría en la misma transacción y publica el QR nuevo
+        // retenido: el wearable sale de "emparejando".
+        var generado = await servicio.GenerarYPublicarAsync(dispositivo, "emparejamiento cancelado", comando.UsuarioId, comando.Ip, ct);
+        return generado.EsExito ? Unidad.Valor : generado.Error;
+    }
 }
 
 public sealed record RegenerarQrComando(Guid DispositivoId, Guid UsuarioId, string? Ip);

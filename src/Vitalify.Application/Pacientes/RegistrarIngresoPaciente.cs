@@ -128,8 +128,9 @@ public sealed class RegistrarIngresoPaciente(
 /// <summary>Ingreso listo para guardar.</summary>
 internal sealed record IngresoPreparado(Paciente Paciente, Hospitalizacion Hospitalizacion, Cama Cama, string NombreServicio)
 {
-    public HospitalizacionActivaLectura Lectura(Guid? dispositivoId = null, string? codigoDispositivo = null, DateTime? asignadoEn = null) =>
+    public HospitalizacionActivaLectura Lectura(
+        Guid? dispositivoId = null, string? codigoDispositivo = null, DateTime? asignadoEn = null, DateTime? tomaIniciadaEn = null) =>
         new(Paciente.Id, Paciente.NombreCompleto, Paciente.TipoDocumento, Paciente.NumeroDocumento, Paciente.FechaNacimiento,
             Paciente.FechaNacimientoEstimada, Hospitalizacion.Id, Hospitalizacion.DiagnosticoIngreso, Hospitalizacion.IngresoEn,
-            Cama.Id, Cama.Codigo, NombreServicio, Cama.ServicioId, dispositivoId, codigoDispositivo, asignadoEn);
+            Cama.Id, Cama.Codigo, NombreServicio, Cama.ServicioId, dispositivoId, codigoDispositivo, asignadoEn, tomaIniciadaEn);
 }

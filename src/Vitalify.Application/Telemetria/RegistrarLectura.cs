@@ -62,6 +62,17 @@ public sealed class RegistrarLectura(
             )], ct);
         }
 
+        // La enfermera todavía no confirmó que el wearable está colocado (vinculación por QR): lo medido mientras se
+        // empareja y se coloca no se guarda ni se puntúa. Sin incidencia: el firmware anterior a 2.6 envía una por segundo.
+        if (hospitalizacion.TomaIniciadaEn is not { } inicioToma || lectura.MedidoEn < inicioToma)
+        {
+            return ResultadoIngesta.De(EstadoIngesta.Rechazada, lectura, [IncidenciaTelemetria.Registrar(
+                ahora, codigo, hospitalizacion.HospitalizacionId, TipoIncidencia.TomaNoIniciada,
+                hospitalizacion.TomaIniciadaEn is null
+                    ? "La toma del sensor todavía no se inició."
+                    : FormattableString.Invariant($"Medida el {lectura.MedidoEn:O}, antes de iniciar la toma ({hospitalizacion.TomaIniciadaEn:O})."))]);
+        }
+
         if (await lecturas.ExisteAsync(codigo, lectura.MedidoEn, ct))
         {
             return ResultadoIngesta.De(EstadoIngesta.Duplicada, lectura, []);
