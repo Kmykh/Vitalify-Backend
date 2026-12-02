@@ -28,8 +28,8 @@ public class HU10CapturaFcFrTests(FabricaVitalify fabrica) : PruebaApi(fabrica)
         Assert.Equal((medidoEn, 82, 16, OrigenLectura.ApiDesarrollo), (lectura.MedidoEn, lectura.Fc, lectura.Fr, lectura.Origen));
 
         var signos = (await enfermera.GetFromJsonAsync<SignosActualesDto>($"/api/v1/pacientes/{ficha.Id}/signos/actual"))!;
-        Assert.Equal(new VariableSignoDto(82, medidoEn, "vigente"), signos.Fc);
-        Assert.Equal(new VariableSignoDto(16, medidoEn, "vigente"), signos.Fr);
+        Assert.Equal(new VariableSignoDto(82, medidoEn, "vigente", "sensor"), signos.Fc);
+        Assert.Equal(new VariableSignoDto(16, medidoEn, "vigente", "sensor"), signos.Fr);
     }
 
     [Fact]
@@ -62,8 +62,8 @@ public class HU11CapturaTemperaturaYSpo2Tests(FabricaVitalify fabrica) : PruebaA
         await (await ClienteAdministradorAsync()).RegistrarTelemetriaAsync(new { dispositivo = sensor.Codigo, ts = Ts(medidoEn), seq = 1, temp = 36.9, spo2 = 97 });
 
         var signos = (await enfermera.GetFromJsonAsync<SignosActualesDto>($"/api/v1/pacientes/{ficha.Id}/signos/actual"))!;
-        Assert.Equal(new VariableSignoDto(36.9m, medidoEn, "vigente"), signos.Temperatura);
-        Assert.Equal(new VariableSignoDto(97, medidoEn, "vigente"), signos.Spo2);
+        Assert.Equal(new VariableSignoDto(36.9m, medidoEn, "vigente", "sensor"), signos.Temperatura);
+        Assert.Equal(new VariableSignoDto(97, medidoEn, "vigente", "sensor"), signos.Spo2);
         Assert.Equal((medidoEn, "con-datos"), (signos.UltimaLecturaEn, signos.Senal));
     }
 
@@ -83,7 +83,7 @@ public class HU11CapturaTemperaturaYSpo2Tests(FabricaVitalify fabrica) : PruebaA
             signos = (await enfermera.GetFromJsonAsync<SignosActualesDto>($"/api/v1/pacientes/{ficha.Id}/signos/actual"))!;
         }
 
-        Assert.Equal(new VariableSignoDto(37.1m, inicio, "pendiente-actualizacion"), signos.Temperatura);
+        Assert.Equal(new VariableSignoDto(37.1m, inicio, "pendiente-actualizacion", "sensor"), signos.Temperatura);
         Assert.Equal((96m, "vigente"), (signos.Spo2.Valor, signos.Spo2.Estado));
     }
 }
@@ -127,5 +127,40 @@ public class HU12CapturaPresionTests(FabricaVitalify fabrica) : PruebaApi(fabric
         var guardada = (await administrador.GetFromJsonAsync<PaginaRespuesta<IncidenciaDto>>(
             $"/api/v1/telemetria/incidencias?dispositivo={sensor.Codigo}&tipo=PresionIncompleta"))!;
         Assert.True(Assert.Single(guardada.Elementos).RequiereNuevaLectura);
+    }
+
+    [Fact]
+    public async Task HU12_E3_ElWearableNoMidePresion_LaTomaManualSeVeEnLosSignosActualesComoManual()
+    {
+        var (enfermera, ficha, sensor, _) = await PacienteConSensorAsync();
+        var administrador = await ClienteAdministradorAsync();
+        await administrador.RegistrarTelemetriaAsync(new { dispositivo = sensor.Codigo, ts = Ts(Fabrica.Reloj.AhoraUtc), seq = 1, fc = 76, temp = 36.8 });
+
+        var toma = await enfermera.PostAsJsonAsync($"/api/v1/pacientes/{ficha.Id}/observaciones", new
+        {
+            presion = new { lecturas = new[] { new { pas = 118, pad = 76 }, new { pas = 116, pad = 74 } } },
+            fr = 15,
+        });
+        Assert.Equal(HttpStatusCode.Created, toma.StatusCode);
+
+        // La presión y la FR vienen de la toma (el wearable no las mide); la FC y la temperatura, del sensor.
+        var signos = (await enfermera.GetFromJsonAsync<SignosActualesDto>($"/api/v1/pacientes/{ficha.Id}/signos/actual"))!;
+        Assert.Equal((117m, 75m, "vigente", "manual"), (signos.Pas.Valor, signos.Pad.Valor, signos.Pas.Estado, signos.Pas.Fuente));
+        Assert.Equal((15m, "vigente", "manual"), (signos.Fr.Valor, signos.Fr.Estado, signos.Fr.Fuente));
+        Assert.Equal(("vigente", "sensor"), (signos.Fc.Estado, signos.Fc.Fuente));
+        Assert.Equal((36.8m, "sensor"), (signos.Temperatura.Valor, signos.Temperatura.Fuente));
+
+        // Vale lo mismo que para el NEWS2: con riesgo bajo, la próxima toma es a las 12 h, el tope; pasado eso, no se muestra.
+        using (Fabrica.Reloj.Adelantar(TimeSpan.FromHours(11)))
+        {
+            var tarde = (await enfermera.GetFromJsonAsync<SignosActualesDto>($"/api/v1/pacientes/{ficha.Id}/signos/actual"))!;
+            Assert.Equal((117m, "vigente", "manual"), (tarde.Pas.Valor, tarde.Pas.Estado, tarde.Pas.Fuente));
+        }
+
+        using (Fabrica.Reloj.Adelantar(TimeSpan.FromHours(13)))
+        {
+            var vencida = (await enfermera.GetFromJsonAsync<SignosActualesDto>($"/api/v1/pacientes/{ficha.Id}/signos/actual"))!;
+            Assert.Equal(((decimal?)null, "sin-datos", (string?)null), (vencida.Pas.Valor, vencida.Pas.Estado, vencida.Pas.Fuente));
+        }
     }
 }

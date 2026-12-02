@@ -179,6 +179,7 @@ Ambos viven en `src/Vitalify.Infrastructure/Persistence/`:
   - Después, una lectura sin la toma iniciada (o medida antes de `toma_iniciada_en`) se rechaza con `TomaNoIniciada`, sin guardar la incidencia.
   - `EstadoSignosActual.Aplicar`: cada variable solo avanza si su medición es más reciente.
   - `Vigencia`: `vigente`, `pendiente-actualizacion` o `sin-datos`, y la señal. Se calcula **al leer** con `IReloj`; no hay jobs.
+  - `signos/actual` trae `fuente` (`sensor` o `manual`) por variable: sin un valor vigente del sensor, la FR, la temperatura, la PAS y la PAD salen de la última toma manual mientras cuente (`FrecuenciaTomaManual.Cuenta`), hasta 12 h. El wearable no mide presión: sin esto la toma manual no se veía en la app.
 - **Duplicados:** idempotencia por `(dispositivo, ts)`. Se revisa antes de guardar y, si hay una carrera, la clave primaria lo detecta y la unidad de trabajo lo traduce a `lectura-duplicada`, que el caso de uso devuelve como `Duplicada`.
 - **Concurrencia en el estado:** `estado_signos_actual` usa `xmin` y `RegistrarLectura` reintenta hasta 3 veces si hay conflicto.
 - **Caché del dispositivo:** `IResolutorDispositivos` recuerda durante 15 s a qué hospitalización corresponde cada dispositivo. `VincularDispositivo`, `LiberarDispositivo` y `RegistrarEgreso` llaman a `Invalidar`; si no lo hicieran, tras un re-vínculo las lecturas irían al paciente anterior.

@@ -166,7 +166,7 @@ public sealed class Escenario
             Domain.Telemetria.RangosFisiologicos.PorDefecto, OpcionesTelemetria.PorDefecto, Bitacora, Reloj);
 
     public ObtenerSignosActuales ObtenerSignosActuales() =>
-        new(Pacientes, Hospitalizaciones, Historial, Presencia, OpcionesTelemetria.PorDefecto, Reloj);
+        new(Pacientes, Hospitalizaciones, Historial, Historial, Historial, Presencia, OpcionesTelemetria.PorDefecto, Clinicas, Reloj);
 
     public ObtenerHistorialSignos ObtenerHistorialSignos() => new(Episodios(), Historial, AuditoriaHistorial(), Reloj);
 
