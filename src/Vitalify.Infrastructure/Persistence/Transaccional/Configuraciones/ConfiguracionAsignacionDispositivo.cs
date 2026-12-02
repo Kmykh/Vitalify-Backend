@@ -32,5 +32,6 @@ internal sealed class ConfiguracionAsignacionDispositivo : IEntityTypeConfigurat
         builder.HasOne<Hospitalizacion>().WithMany().HasForeignKey(a => a.HospitalizacionId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Usuario>().WithMany().HasForeignKey(a => a.AsignadoPor).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Usuario>().WithMany().HasForeignKey(a => a.LiberadoPor).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Usuario>().WithMany().HasForeignKey(a => a.TomaIniciadaPor).OnDelete(DeleteBehavior.Restrict);
     }
 }
